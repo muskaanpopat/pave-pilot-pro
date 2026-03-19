@@ -275,9 +275,4 @@ export default function Routes() {
     </div>
   );
 
-  function statusBadge(status: RouteOption["status"]) {
-    if (status === "recommended") return <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-severity-minor/10 text-severity-minor border border-severity-minor/20">✓ Recommended</span>;
-    if (status === "alternate")   return <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-severity-moderate/10 text-severity-moderate border border-severity-moderate/20">Alternate</span>;
-    return <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-severity-severe/10 text-severity-severe border border-severity-severe/20">⚠ Avoid</span>;
-  }
 }
