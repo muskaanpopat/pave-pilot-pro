@@ -5,6 +5,7 @@ import { Menu, X, Scan } from "lucide-react";
 const navItems = [
   { label: "Home",       path: "/" },
   { label: "Dashboard",  path: "/dashboard" },
+  { label: "Detect",     path: "/detect" },
   { label: "Analytics",  path: "/analytics" },
   { label: "Routes",     path: "/routes" },
 ];
