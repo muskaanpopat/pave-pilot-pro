@@ -124,6 +124,13 @@ export default function Index() {
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </Link>
               <Link
+                to="/detect"
+                className="flex items-center gap-2 px-6 py-3 rounded-lg border border-primary/30 bg-primary/5 text-primary font-semibold text-sm hover:border-primary hover:bg-primary/10 transition-all"
+              >
+                <Camera className="w-4 h-4" />
+                Try Detection
+              </Link>
+              <Link
                 to="/analytics"
                 className="flex items-center gap-2 px-6 py-3 rounded-lg border border-border bg-surface-1 text-foreground font-semibold text-sm hover:border-primary/50 transition-all"
               >
