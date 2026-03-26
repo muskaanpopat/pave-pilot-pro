@@ -1,18 +1,26 @@
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { Menu, X, Scan } from "lucide-react";
+import { Menu, X, Scan, LogIn, LogOut, User } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
 
 const navItems = [
-  { label: "Home",       path: "/" },
-  { label: "Dashboard",  path: "/dashboard" },
-  { label: "Detect",     path: "/detect" },
-  { label: "Analytics",  path: "/analytics" },
-  { label: "Routes",     path: "/routes" },
+  { label: "Home",      path: "/" },
+  { label: "Dashboard", path: "/dashboard" },
+  { label: "Detect",    path: "/detect" },
+  { label: "Analytics", path: "/analytics" },
+  { label: "Routes",    path: "/routes" },
 ];
 
 export default function Navbar() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const { user, signOut, loading } = useAuth();
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate("/auth");
+  };
 
   return (
     <nav className="fixed top-0 left-0 right-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
@@ -44,14 +52,33 @@ export default function Navbar() {
           ))}
         </div>
 
-        {/* CTA */}
+        {/* Auth CTA */}
         <div className="hidden md:flex items-center gap-3">
-          <Link
-            to="/dashboard"
-            className="px-4 py-2 text-sm font-semibold rounded-md bg-primary text-primary-foreground hover:opacity-90 transition-opacity glow-cyan"
-          >
-            Launch Dashboard
-          </Link>
+          {!loading && (
+            user ? (
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-surface-1 text-sm text-muted-foreground">
+                  <User className="w-3.5 h-3.5 text-primary" />
+                  <span className="max-w-[120px] truncate text-xs font-mono">{user.email}</span>
+                </div>
+                <button
+                  onClick={handleSignOut}
+                  className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-md border border-border text-muted-foreground hover:text-foreground hover:border-primary/50 transition-all"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/auth"
+                className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-md bg-primary text-primary-foreground hover:opacity-90 transition-opacity glow-cyan"
+              >
+                <LogIn className="w-4 h-4" />
+                Sign In
+              </Link>
+            )
+          )}
         </div>
 
         {/* Mobile toggle */}
@@ -80,6 +107,26 @@ export default function Navbar() {
               {label}
             </Link>
           ))}
+          <div className="pt-2 border-t border-border mt-1">
+            {user ? (
+              <button
+                onClick={() => { handleSignOut(); setOpen(false); }}
+                className="w-full flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md text-muted-foreground hover:text-foreground"
+              >
+                <LogOut className="w-4 h-4" />
+                Sign Out
+              </button>
+            ) : (
+              <Link
+                to="/auth"
+                onClick={() => setOpen(false)}
+                className="flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-md bg-primary text-primary-foreground"
+              >
+                <LogIn className="w-4 h-4" />
+                Sign In
+              </Link>
+            )}
+          </div>
         </div>
       )}
     </nav>
