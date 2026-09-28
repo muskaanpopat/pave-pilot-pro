@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">INFRASCAN:AI-Driven Pothole Detection System</string>
+    <string name="title_activity_main">INFRASCAN:AI-Driven Pothole Detection System</string>
+    <string name="package_name">com.infrascan.app</string>
+    <string name="custom_url_scheme">com.infrascan.app</string>
+</resources>

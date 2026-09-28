@@ -1,0 +1,106 @@
+Date,Time,Latitude,Longitude,Address,Confidence,Source
+2026-08-24,14:04:37,19.049050991664394,72.86954334100376,"Highway Apartment Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:04:47,19.049067236910588,72.86952977973631,"Highway Apartment Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:04:52,19.04907204995362,72.86952679662635,"Highway Apartment Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:04:57,19.049095320530636,72.86945245235493,"Highway Apartment Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:05:02,19.049115054975232,72.86946112811125,"Highway Apartment Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:05:07,19.049131448637386,72.86947608868894,"Highway Apartment Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:05:12,19.04918130986449,72.86950227761115,"Highway Apartment Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:05:17,19.04921506115197,72.86952386049886,"Trimurti Housing Society Mumbai Maharashtra",97%,AI Detected
+2026-08-24,14:05:22,19.049265465302664,72.86955060088818,"Trimurti Housing Society Mumbai Maharashtra",93%,AI Detected
+2026-08-24,14:05:27,19.049328080496558,72.86955638655762,"Trimurti Housing Society Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:05:32,19.04936815588438,72.86951396872745,"Government Quarter Mumbai Maharashtra",97%,AI Detected
+2026-08-24,14:05:42,19.04944337353812,72.86946890719484,"Government Quarter Mumbai Maharashtra",87%,AI Detected
+2026-08-24,14:05:47,19.04948758610951,72.86945511533432,"Government Quarter Mumbai Maharashtra",78%,AI Detected
+2026-08-24,14:05:52,19.049525408293636,72.86945031518353,"Government Quarter Mumbai Maharashtra",92%,AI Detected
+2026-08-24,14:05:57,19.049566504624224,72.86945235390098,"Government Quarter Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:06:02,19.049596726605838,72.86943897994634,"Government Quarter Mumbai Maharashtra",88%,AI Detected
+2026-08-24,14:06:07,19.04964524066299,72.8694540922603,"Government Quarter Mumbai Maharashtra",98%,AI Detected
+2026-08-24,14:06:12,19.049706709942384,72.86942537580998,"Government Quarter Mumbai Maharashtra",97%,AI Detected
+2026-08-24,14:06:17,19.04975457318737,72.86939576920145,"Government Quarter Mumbai Maharashtra",96%,AI Detected
+2026-08-24,14:06:22,19.04979075681538,72.86937302162968,"Government Quarter Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:06:27,19.049836232776954,72.8693742946918,"14 Sion West Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:06:32,19.04987898824914,72.86937856513735,"14 Sion West Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:06:37,19.049926665562896,72.86937591694675,"14 Sion West Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:06:42,19.049968022360847,72.86937538616499,"14 Sion West Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:06:47,19.05000990711867,72.86938190071812,"14 Sion West Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:06:52,19.050050860061905,72.86938473752247,"14 Sion West Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:06:57,19.050089279773218,72.86938290429045,"14 Sion West Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:07:02,19.050129891250442,72.86938149167626,"14 Sion West Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:07:07,19.05017145448066,72.86938129124614,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:07:12,19.050216687060292,72.86938667943302,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:07:17,19.05026824085046,72.86937804276634,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",97%,AI Detected
+2026-08-24,14:07:22,19.05031027222383,72.86938410653464,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:07:27,19.05036324399666,72.86939179194987,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",95%,AI Detected
+2026-08-24,14:07:32,19.050415461627505,72.86939443184274,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:07:37,19.050457172439724,72.8693854629879,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",98%,AI Detected
+2026-08-24,14:07:42,19.05050490181654,72.86937101374302,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:07:47,19.050543035811785,72.86936030841481,"Dr Gangadhar S Badhe Marg Mumbai Maharashtra",95%,AI Detected
+2026-08-24,14:14:13,19.037127572710908,72.86325243003924,"N Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:14:23,19.037190503458525,72.86303803331485,"N Ram Milan Ji Shukla Marg Mumbai Maharashtra",77%,AI Detected
+2026-08-24,14:14:28,19.03721272983036,72.86300264851609,"N Ram Milan Ji Shukla Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:14:33,19.037247165121542,72.86297391175559,"Road Number 32 Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:14:38,19.037281755404592,72.86293970839287,"229/2 Road Number 32 Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:14:49,19.03726416748268,72.8629362550445,"229/2 Road Number 32 Mumbai Maharashtra",97%,AI Detected
+2026-08-24,14:14:58,19.03741911986753,72.86292102194658,"229/2 Road Number 32 Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:15:15,19.037550637058498,72.86285683612364,"Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:15:18,19.037564378249492,72.86281331449082,"Ram Milan Ji Shukla Marg Mumbai Maharashtra",98%,AI Detected
+2026-08-24,14:15:23,19.037563246692564,72.86276184960535,"Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:15:28,19.037563665787722,72.86270971416762,"226/227B Ram Milan Ji Shukla Marg Mumbai Maharashtra",95%,AI Detected
+2026-08-24,14:15:33,19.037564724731823,72.86266165133115,"226/227B Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:15:38,19.037569092855215,72.86261697633971,"226/227B Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:15:43,19.03757038501479,72.86256092424563,"226/227B Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:15:48,19.037576004883313,72.86251321962091,"226/227B Ram Milan Ji Shukla Marg Mumbai Maharashtra",97%,AI Detected
+2026-08-24,14:15:53,19.037583911849733,72.8624844846443,"226/227B Ram Milan Ji Shukla Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:15:58,19.03761296913838,72.8624799641503,"226/227B Ram Milan Ji Shukla Marg Mumbai Maharashtra",96%,AI Detected
+2026-08-24,14:16:03,19.037654787457356,72.86247241022667,"Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:16:08,19.037662567695047,72.86242779755358,"Ram Milan Ji Shukla Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:16:13,19.037708918373337,72.86239793309971,"199 Ram Milan Ji Shukla Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:16:18,19.03772402374437,72.862341566977,"199 Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:16:23,19.03772228337391,72.86231192223052,"199 Ram Milan Ji Shukla Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:16:28,19.03774295103843,72.86226365020828,"199 Ram Milan Ji Shukla Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:16:33,19.037757231725156,72.86222911820366,"199 Ram Milan Ji Shukla Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:16:38,19.037770221523832,72.8621813360679,"200 Ram Milan Ji Shukla Marg Mumbai Maharashtra",80%,AI Detected
+2026-08-24,14:16:43,19.037783064767236,72.8621260806555,"200 Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:16:48,19.037796547217386,72.86208342341975,"200 Ram Milan Ji Shukla Marg Mumbai Maharashtra",95%,AI Detected
+2026-08-24,14:16:53,19.037798900637235,72.86203333728848,"200 Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:16:58,19.03780548482131,72.86198609189128,"200 Ram Milan Ji Shukla Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:17:03,19.03781405382584,72.86194185078413,"200 Ram Milan Ji Shukla Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:17:08,19.037839664811383,72.86191018098626,"MT Sangam Road Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:17:13,19.037872946630195,72.86188363806122,"MT Sangam Road Mumbai Maharashtra",98%,AI Detected
+2026-08-24,14:17:18,19.037917847668098,72.86187501966401,"204 MT Sangam Road Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:17:23,19.03796633307932,72.86188019713005,"204 MT Sangam Road Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:17:28,19.03800986729728,72.86189396230404,"MT Sangam Road Mumbai Maharashtra",98%,AI Detected
+2026-08-24,14:17:33,19.038059854797602,72.86189945295975,"MT Sangam Road Mumbai Maharashtra",98%,AI Detected
+2026-08-24,14:19:53,19.038796787591288,72.86181050776571,"MT Sangam Road Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:19:56,19.03875636869952,72.86178443587652,"201 MT Sangam Road Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:20:01,19.038778874109536,72.86176155328086,"201 MT Sangam Road Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:20:06,19.038803979274235,72.86171867788379,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:20:11,19.038810419243315,72.86166894483293,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:20:16,19.038824089406404,72.8616332693703,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:20:21,19.038840977768118,72.86160492991051,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:20:26,19.038843514201115,72.8616022578749,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:20:31,19.038841686899232,72.86160074412638,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:21:06,19.03908582259149,72.86156148322378,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:21:08,19.039073285071005,72.86149416435957,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:21:13,19.03903650177674,72.86146092070926,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",93%,AI Detected
+2026-08-24,14:21:18,19.039070408067353,72.86146832312885,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:21:23,19.039091837322903,72.86147387505491,"Dr Babasaheb Ambedkar Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:21:28,19.039055305353067,72.86138006426633,"177 Road Number 25B Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:21:33,19.039088618245625,72.86136866983666,"177 Road Number 25B Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:21:38,19.039129389597168,72.86138928012878,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:21:43,19.039177709085745,72.86142581143233,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:21:48,19.039227631715907,72.86142929063907,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:21:53,19.039269697734486,72.86140579126423,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:21:58,19.039319890601806,72.8613769363953,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:22:03,19.039348896466862,72.86135268426534,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:22:08,19.03936808830126,72.86131410334932,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:22:13,19.039385888467258,72.86128464166339,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",98%,AI Detected
+2026-08-24,14:22:18,19.039411593054247,72.8612390648841,"175/A Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:23:32,19.03969081406677,72.86074343409923,"174 Road Number 25B Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:23:36,19.039789815451055,72.860662518137,"Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",98%,AI Detected
+2026-08-24,14:23:41,19.039825648087113,72.86065740517607,"78 Shrimati Kokilaban K Ojha Marg Mumbai Maharashtra",95%,AI Detected
+2026-08-24,14:25:08,19.04016353170351,72.86005845761795,"Swami Shree Vallabhdas Marg Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:25:13,19.040188585217898,72.86005732283364,"Swami Shree Vallabhdas Marg Mumbai Maharashtra",99%,AI Detected
+2026-08-24,14:26:07,19.040327883488906,72.85953661671527,"130 Road Number 24A Mumbai Maharashtra",100%,AI Detected
+2026-08-24,14:26:11,19.04039923244897,72.85950972595185,"113 Road Number 24A Mumbai Maharashtra",100%,AI Detected

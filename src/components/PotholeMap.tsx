@@ -1,120 +1,1416 @@
-import { useState, useEffect } from "react";
-import { MapContainer, TileLayer, CircleMarker, Popup, useMap } from "react-leaflet";
-import "leaflet/dist/leaflet.css";
-import L from "leaflet";
-import SeverityBadge, { Severity } from "./SeverityBadge";
+import {
+  useEffect,
+  useState,
+} from "react";
 
-// Fix leaflet default icon
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
-  iconUrl:       "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
-  shadowUrl:     "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
-});
+import {
+  MapContainer,
+  TileLayer,
+  CircleMarker,
+  Popup,
+  useMap,
+} from "react-leaflet";
+
+import "leaflet/dist/leaflet.css";
+
+
+// ============================================================
+// TYPES
+// ============================================================
+
+export type Severity =
+  | "minor"
+  | "moderate"
+  | "severe";
+
 
 export interface PotholeMarker {
-  id:         string;
-  lat:        number;
-  lng:        number;
-  severity:   Severity;
+
+  id: string;
+
+  latitude: number;
+
+  longitude: number;
+
+  severity: Severity;
+
   confidence: number;
-  depth:      string;
-  street:     string;
-  reported:   string;
+
+  reported: string;
+
+  depth?: string;
+
+  street?: string;
+
+  address?: string;
+
+  source?: string;
+
+  date?: string;
+
+  time?: string;
+
+  image_url?: string;
+
+  result_image_url?: string;
+
+  image?: string;
+
+  detections?: number;
+
+  detection_details?: Array<{
+    confidence: number;
+    severity: Severity;
+    area_ratio: number;
+  }>;
+
 }
 
-// Mock data — New Delhi area
-export const POTHOLES: PotholeMarker[] = [
-  { id:"PTH-001", lat:28.6139, lng:77.2090, severity:"severe",   confidence:0.97, depth:"18.4cm", street:"Connaught Place Rd",    reported:"2025-03-17" },
-  { id:"PTH-002", lat:28.6200, lng:77.2180, severity:"moderate", confidence:0.91, depth:"9.2cm",  street:"Ring Road NH-8",         reported:"2025-03-16" },
-  { id:"PTH-003", lat:28.6050, lng:77.2250, severity:"minor",    confidence:0.85, depth:"3.1cm",  street:"Lodhi Road",             reported:"2025-03-15" },
-  { id:"PTH-004", lat:28.6180, lng:77.1990, severity:"severe",   confidence:0.94, depth:"21.0cm", street:"Patel Chowk Underpass",  reported:"2025-03-18" },
-  { id:"PTH-005", lat:28.6080, lng:77.2120, severity:"moderate", confidence:0.89, depth:"11.5cm", street:"Tolstoy Marg",           reported:"2025-03-14" },
-  { id:"PTH-006", lat:28.6300, lng:77.2300, severity:"minor",    confidence:0.78, depth:"2.8cm",  street:"Bhavbhuti Marg",         reported:"2025-03-13" },
-  { id:"PTH-007", lat:28.6230, lng:77.2000, severity:"severe",   confidence:0.96, depth:"19.7cm", street:"Rajpath Avenue",         reported:"2025-03-17" },
-  { id:"PTH-008", lat:28.6160, lng:77.2400, severity:"moderate", confidence:0.88, depth:"8.4cm",  street:"India Gate Rd",          reported:"2025-03-16" },
-  { id:"PTH-009", lat:28.5990, lng:77.2050, severity:"minor",    confidence:0.82, depth:"4.5cm",  street:"Aurangzeb Road",         reported:"2025-03-12" },
-  { id:"PTH-010", lat:28.6350, lng:77.2150, severity:"severe",   confidence:0.95, depth:"22.3cm", street:"NH-44 Overbridge",       reported:"2025-03-19" },
-  { id:"PTH-011", lat:28.6100, lng:77.2350, severity:"moderate", confidence:0.90, depth:"10.1cm", street:"Mathura Road",           reported:"2025-03-15" },
-  { id:"PTH-012", lat:28.6260, lng:77.2270, severity:"minor",    confidence:0.76, depth:"2.2cm",  street:"Akbar Road",             reported:"2025-03-11" },
-  { id:"PTH-013", lat:28.6070, lng:77.1950, severity:"severe",   confidence:0.93, depth:"16.8cm", street:"Panchkuian Marg",        reported:"2025-03-18" },
-  { id:"PTH-014", lat:28.6190, lng:77.2060, severity:"moderate", confidence:0.87, depth:"7.6cm",  street:"Deen Dayal Upadhyay Rd", reported:"2025-03-14" },
-  { id:"PTH-015", lat:28.6120, lng:77.2210, severity:"minor",    confidence:0.80, depth:"3.9cm",  street:"KG Marg",                reported:"2025-03-10" },
-];
 
-const SEVERITY_COLOR: Record<Severity, string> = {
-  minor:    "#22c55e",
-  moderate: "#f97316",
-  severe:   "#ef4444",
+// ============================================================
+// SEVERITY COLORS
+// ============================================================
+
+const SEVERITY_COLOR: Record<
+  Severity,
+  string
+> = {
+
+  minor:
+    "#22c55e",
+
+  moderate:
+    "#f97316",
+
+  severe:
+    "#ef4444",
+
 };
 
-const SEVERITY_RADIUS: Record<Severity, number> = {
-  minor:    8,
-  moderate: 11,
-  severe:   14,
+
+// ============================================================
+// SEVERITY RADIUS
+// ============================================================
+
+const SEVERITY_RADIUS: Record<
+  Severity,
+  number
+> = {
+
+  minor:
+    6,
+
+  moderate:
+    10,
+
+  severe:
+    15,
+
 };
 
-function MapController({ center }: { center: [number, number] }) {
-  const map = useMap();
-  useEffect(() => { map.setView(center, 14, { animate: true }); }, [center, map]);
+
+// ============================================================
+// MAP CONTROLLER
+// ============================================================
+//
+// IMPORTANT:
+//
+// focusLocation has priority over all other map positioning.
+//
+// When the user clicks "Add to Map" from Detect.tsx,
+// PotholeMapPage gets ?lat=...&lng=... from the URL.
+//
+// Those coordinates are passed here as focusLocation.
+//
+// Therefore the map will:
+// 1. Load ALL potholes.
+// 2. Keep India dataset markers.
+// 3. Keep user-mapped markers.
+// 4. Zoom directly to the newly added pothole.
+//
+// ============================================================
+
+function MapController({
+
+  center,
+
+  selected,
+
+  allPotholes,
+
+  focusLocation,
+
+}: {
+
+  center:
+    [number, number];
+
+  selected:
+    PotholeMarker | null;
+
+  allPotholes:
+    PotholeMarker[];
+
+  focusLocation:
+    [number, number] | null;
+
+}) {
+
+  const map =
+    useMap();
+
+
+  useEffect(() => {
+
+    // ========================================================
+    // NEWLY ADDED POTHOLE HAS HIGHEST PRIORITY
+    // ========================================================
+
+    if (
+      focusLocation
+      &&
+      Number.isFinite(
+        focusLocation[0]
+      )
+      &&
+      Number.isFinite(
+        focusLocation[1]
+      )
+    ) {
+
+      console.log(
+        "Zooming to newly added pothole:",
+        focusLocation
+      );
+
+
+      // ------------------------------------------------------
+      // Wait one animation frame so Leaflet has completed
+      // rendering the map container.
+      // ------------------------------------------------------
+
+      requestAnimationFrame(() => {
+
+        map.invalidateSize();
+
+
+        // ----------------------------------------------------
+        // flyTo gives a smooth zoom from India view to the
+        // newly added pothole.
+        // ----------------------------------------------------
+
+        map.flyTo(
+
+          focusLocation,
+
+          17,
+
+          {
+            animate:
+              true,
+
+            duration:
+              1.5,
+
+          }
+
+        );
+
+      });
+
+
+      return;
+
+    }
+
+
+    // ========================================================
+    // SELECTED POTHOLE
+    // ========================================================
+
+    if (selected) {
+
+      map.flyTo(
+
+        center,
+
+        17,
+
+        {
+          animate:
+            true,
+
+          duration:
+            1.2,
+
+        }
+
+      );
+
+      return;
+
+    }
+
+
+    // ========================================================
+    // SHOW ALL DATASET LOCATIONS
+    // ========================================================
+
+    if (
+      allPotholes.length > 0
+    ) {
+
+      const validCoordinates =
+        allPotholes
+
+          .filter(
+            pothole =>
+
+              Number.isFinite(
+                pothole.latitude
+              )
+
+              &&
+
+              Number.isFinite(
+                pothole.longitude
+              )
+          )
+
+          .map(
+            pothole =>
+
+              [
+                pothole.latitude,
+                pothole.longitude,
+
+              ] as [
+                number,
+                number
+              ]
+          );
+
+
+      if (
+        validCoordinates.length > 0
+      ) {
+
+        map.fitBounds(
+
+          validCoordinates,
+
+          {
+            padding: [
+              40,
+              40,
+            ],
+
+            maxZoom:
+              6,
+
+            animate:
+              false,
+
+          }
+
+        );
+
+      }
+
+    }
+
+  }, [
+
+    map,
+
+    center,
+
+    selected,
+
+    allPotholes,
+
+    focusLocation,
+
+  ]);
+
+
   return null;
+
 }
+
+
+// ============================================================
+// PROPS
+// ============================================================
 
 interface PotholeMapProps {
-  filter: Severity | "all";
-  onSelect: (p: PotholeMarker | null) => void;
-  selected: PotholeMarker | null;
+
+  filter:
+    | Severity
+    | "all";
+
+  onSelect:
+
+    (
+      pothole:
+        PotholeMarker
+        | null
+    ) => void;
+
+  selected:
+
+    PotholeMarker
+    | null;
+
+  focusLocation:
+
+    [number, number]
+    | null;
+
 }
 
-export default function PotholeMap({ filter, onSelect, selected }: PotholeMapProps) {
-  const visible = POTHOLES.filter(p => filter === "all" || p.severity === filter);
-  const center: [number, number] = [28.6139, 77.2090];
+
+// ============================================================
+// NORMALIZE POTHOLE
+// ============================================================
+
+function normalizePothole(
+
+  pothole:
+    any,
+
+  source:
+    "user"
+    | "global"
+
+): PotholeMarker | null {
+
+
+  const latitude =
+    Number(
+      pothole.latitude ??
+      pothole.lat
+    );
+
+
+  const longitude =
+    Number(
+      pothole.longitude ??
+      pothole.lng
+    );
+
+
+  if (
+
+    !Number.isFinite(
+      latitude
+    )
+
+    ||
+
+    !Number.isFinite(
+      longitude
+    )
+
+    ||
+
+    latitude < -90
+
+    ||
+
+    latitude > 90
+
+    ||
+
+    longitude < -180
+
+    ||
+
+    longitude > 180
+
+  ) {
+
+    console.warn(
+      "Invalid pothole coordinates:",
+      pothole
+    );
+
+    return null;
+
+  }
+
+
+  const rawSeverity =
+    String(
+      pothole.severity ||
+      "minor"
+    ).toLowerCase();
+
+
+  let severity:
+    Severity;
+
+
+  if (
+    rawSeverity ===
+    "moderate"
+  ) {
+
+    severity =
+      "moderate";
+
+  }
+
+  else if (
+    rawSeverity ===
+    "severe"
+  ) {
+
+    severity =
+      "severe";
+
+  }
+
+  else {
+
+    severity =
+      "minor";
+
+  }
+
+
+  const confidence =
+    Number(
+      pothole.confidence ||
+      0
+    );
+
+
+  return {
+
+    id:
+
+      String(
+
+        pothole.id ||
+
+        (
+
+          source ===
+          "global"
+
+            ? `global-${latitude}-${longitude}`
+
+            : `user-${latitude}-${longitude}`
+
+        )
+
+      ),
+
+
+    latitude,
+
+    longitude,
+
+    severity,
+
+
+    confidence:
+
+      Number.isFinite(
+        confidence
+      )
+
+        ? confidence
+
+        : 0,
+
+
+    reported:
+
+      String(
+
+        pothole.reported ||
+
+        (
+
+          source ===
+          "global"
+
+            ? "Global Potholes Dataset"
+
+            : "User Detection"
+
+        )
+
+      ),
+
+
+    depth:
+
+      pothole.depth ||
+      "Not available",
+
+
+    street:
+      pothole.street ||
+      pothole.address ||
+      "GPS detected location",
+
+    address:
+      pothole.address ||
+      pothole.street ||
+      "Highway Apartment Mumbai Maharashtra",
+
+    date:
+      pothole.date ||
+      "",
+
+    time:
+      pothole.time ||
+      "",
+
+    source:
+      pothole.source ||
+      (
+        source ===
+        "global"
+          ? "Global Potholes Dataset + YOLOv8"
+          : "User Detection / YOLOv8"
+      ),
+
+
+    image_url:
+      pothole.image_url,
+
+
+    result_image_url:
+      pothole.result_image_url,
+
+
+    image:
+      pothole.image,
+
+
+    detections:
+
+      Number(
+        pothole.detections ||
+        0
+      ),
+
+
+    detection_details:
+
+      Array.isArray(
+        pothole.detection_details
+      )
+
+        ? pothole.detection_details
+
+        : undefined,
+
+  };
+
+}
+
+
+// ============================================================
+// COMPONENT
+// ============================================================
+
+export default function PotholeMap({
+
+  filter,
+
+  onSelect,
+
+  selected,
+
+  focusLocation,
+
+}: PotholeMapProps) {
+
+
+  // ==========================================================
+  // STATE
+  // ==========================================================
+
+  const [
+
+    potholes,
+
+    setPotholes,
+
+  ] = useState<
+    PotholeMarker[]
+  >([]);
+
+
+  const [
+
+    loading,
+
+    setLoading,
+
+  ] = useState(
+    true
+  );
+
+
+  const [
+
+    error,
+
+    setError,
+
+  ] = useState<
+    string | null
+  >(null);
+
+
+  // ==========================================================
+  // LOAD BOTH DATA SOURCES
+  // ==========================================================
+
+  useEffect(() => {
+
+    let mounted =
+      true;
+
+
+    const loadAllPotholes =
+      async () => {
+
+        try {
+
+          setLoading(
+            true
+          );
+
+          setError(
+            null
+          );
+
+
+          const backendUrl = import.meta.env.VITE_INFRASCAN_BACKEND_URL || "http://192.168.0.140:5000";
+
+          // ==================================================
+          // LOAD USER-MAPPED POTHOLES
+          // ==================================================
+
+          const userResponse =
+            await fetch(
+              `${backendUrl}/potholes`
+            );
+
+
+          if (
+            !userResponse.ok
+          ) {
+
+            throw new Error(
+              `User pothole API returned HTTP ${userResponse.status}`
+            );
+
+          }
+
+
+          const userData =
+            await userResponse.json();
+
+
+          // ==================================================
+          // LOAD INDIA DATASET POTHOLES
+          // ==================================================
+
+          const globalResponse =
+            await fetch(
+              `${backendUrl}/global-potholes`
+            );
+
+
+          if (
+            !globalResponse.ok
+          ) {
+
+            throw new Error(
+              `Global pothole API returned HTTP ${globalResponse.status}`
+            );
+
+          }
+
+
+          const globalData =
+            await globalResponse.json();
+
+
+          if (!mounted) {
+
+            return;
+
+          }
+
+
+          // ==================================================
+          // VALIDATE USER DATA
+          // ==================================================
+
+          if (
+            !Array.isArray(
+              userData.potholes
+            )
+          ) {
+
+            throw new Error(
+              "Invalid user pothole data."
+            );
+
+          }
+
+
+          // ==================================================
+          // VALIDATE GLOBAL DATA
+          // ==================================================
+
+          if (
+            !Array.isArray(
+              globalData.potholes
+            )
+          ) {
+
+            throw new Error(
+              "Invalid global pothole data."
+            );
+
+          }
+
+
+          // ==================================================
+          // NORMALIZE USER POTHOLES
+          // ==================================================
+
+          const userPotholes =
+            userData.potholes
+
+              .map(
+                (
+                  pothole:
+                    any
+                ) =>
+
+                  normalizePothole(
+                    pothole,
+                    "user"
+                  )
+
+              )
+
+              .filter(
+                (
+                  pothole
+                ): pothole is PotholeMarker =>
+
+                  pothole !==
+                  null
+
+              );
+
+
+          // ==================================================
+          // NORMALIZE INDIA DATASET POTHOLES
+          // ==================================================
+
+          const globalPotholes =
+            globalData.potholes
+
+              .map(
+                (
+                  pothole:
+                    any
+                ) =>
+
+                  normalizePothole(
+                    pothole,
+                    "global"
+                  )
+
+              )
+
+              .filter(
+                (
+                  pothole
+                ): pothole is PotholeMarker =>
+
+                  pothole !==
+                  null
+
+              );
+
+
+          // ==================================================
+          // COMBINE BOTH SOURCES
+          // ==================================================
+
+          const combinedPotholes = [
+
+            ...globalPotholes,
+
+            ...userPotholes,
+
+          ];
+
+
+          console.log(
+            "=============================================="
+          );
+
+          console.log(
+            "INDIA DATASET POTHOLES:",
+            globalPotholes.length
+          );
+
+          console.log(
+            "USER MAPPED POTHOLES:",
+            userPotholes.length
+          );
+
+          console.log(
+            "TOTAL MAP POTHOLES:",
+            combinedPotholes.length
+          );
+
+          console.log(
+            "=============================================="
+          );
+
+
+          setPotholes(
+            combinedPotholes
+          );
+
+        }
+
+        catch (
+          err
+        ) {
+
+          console.error(
+            "Map loading error:",
+            err
+          );
+
+
+          if (
+            mounted
+          ) {
+
+            setError(
+              "Unable to load pothole locations."
+            );
+
+            setPotholes(
+              []
+            );
+
+          }
+
+        }
+
+        finally {
+
+          if (
+            mounted
+          ) {
+
+            setLoading(
+              false
+            );
+
+          }
+
+        }
+
+      };
+
+
+    loadAllPotholes();
+
+
+    return () => {
+
+      mounted =
+        false;
+
+    };
+
+  }, []);
+
+
+  // ==========================================================
+  // FILTER
+  // ==========================================================
+
+  const visiblePotholes =
+    potholes.filter(
+      pothole =>
+
+        filter ===
+        "all"
+
+        ||
+
+        pothole.severity ===
+        filter
+
+    );
+
+
+  // ==========================================================
+  // DEFAULT CENTER
+  // ==========================================================
+
+  const defaultCenter:
+    [number, number] = [
+
+      20.5937,
+
+      78.9629,
+
+    ];
+
+
+  // ==========================================================
+  // SELECTED CENTER
+  // ==========================================================
+
+  const center:
+    [number, number] =
+
+    selected
+
+      ? [
+
+          selected.latitude,
+
+          selected.longitude,
+
+        ]
+
+      : defaultCenter;
+
+
+  // ==========================================================
+  // UI
+  // ==========================================================
 
   return (
-    <MapContainer
-      center={center}
-      zoom={14}
-      style={{ height: "100%", width: "100%", borderRadius: "0.75rem" }}
-    >
-      <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
 
-      {visible.map(p => (
-        <CircleMarker
-          key={p.id}
-          center={[p.lat, p.lng]}
-          radius={SEVERITY_RADIUS[p.severity]}
-          pathOptions={{
-            color:       SEVERITY_COLOR[p.severity],
-            fillColor:   SEVERITY_COLOR[p.severity],
-            fillOpacity: 0.8,
-            weight:      selected?.id === p.id ? 3 : 1.5,
-            opacity:     1,
-          }}
-          eventHandlers={{
-            click: () => onSelect(p),
-            mouseover: (e) => e.target.setStyle({ fillOpacity: 1, weight: 3 }),
-            mouseout:  (e) => e.target.setStyle({ fillOpacity: 0.8, weight: selected?.id === p.id ? 3 : 1.5 }),
-          }}
+    <div
+      className="
+        relative
+        w-full
+        h-full
+        min-h-[500px]
+      "
+    >
+
+      {/* ================================================== */}
+      {/* LOADING */}
+      {/* ================================================== */}
+
+      {loading && (
+
+        <div
+          className="
+            absolute
+            top-3
+            left-3
+            z-[1000]
+            bg-black
+            text-white
+            px-3
+            py-2
+            rounded-lg
+            text-sm
+            shadow-lg
+          "
         >
-          <Popup>
-            <div className="p-1 min-w-[180px]">
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-mono text-xs text-muted-foreground">{p.id}</span>
-                <SeverityBadge severity={p.severity} />
-              </div>
-              <p className="font-medium text-sm text-foreground mb-1">{p.street}</p>
-              <div className="grid grid-cols-2 gap-1 text-xs text-muted-foreground">
-                <span>Depth:</span>       <span className="font-mono text-foreground">{p.depth}</span>
-                <span>Confidence:</span>  <span className="font-mono text-foreground">{(p.confidence * 100).toFixed(0)}%</span>
-                <span>Reported:</span>    <span className="font-mono text-foreground">{p.reported}</span>
-              </div>
-            </div>
-          </Popup>
-        </CircleMarker>
-      ))}
-    </MapContainer>
+
+          Loading pothole locations...
+
+        </div>
+
+      )}
+
+
+      {/* ================================================== */}
+      {/* ERROR */}
+      {/* ================================================== */}
+
+      {error && (
+
+        <div
+          className="
+            absolute
+            top-3
+            left-3
+            z-[1000]
+            bg-red-600
+            text-white
+            px-3
+            py-2
+            rounded-lg
+            text-sm
+            shadow-lg
+          "
+        >
+
+          {error}
+
+        </div>
+
+      )}
+
+
+      {/* ================================================== */}
+      {/* COUNT */}
+      {/* ================================================== */}
+
+      {!loading && (
+
+        <div
+          className="
+            absolute
+            top-3
+            right-3
+            z-[1000]
+            bg-white
+            text-gray-900
+            px-3
+            py-2
+            rounded-lg
+            text-sm
+            font-semibold
+            shadow-lg
+          "
+        >
+
+          {visiblePotholes.length}
+
+          {" "}
+
+          pothole
+
+          {visiblePotholes.length !== 1
+            ? "s"
+            : ""}
+
+        </div>
+
+      )}
+
+
+      {/* ================================================== */}
+      {/* SOURCE COUNTS */}
+      {/* ================================================== */}
+
+      {!loading && (
+
+        <div
+          className="
+            absolute
+            bottom-3
+            left-3
+            z-[1000]
+            bg-white
+            text-gray-900
+            px-3
+            py-2
+            rounded-lg
+            text-xs
+            shadow-lg
+          "
+        >
+
+          <span className="font-bold text-emerald-600">AI Detected Potholes</span>:
+          {" "}
+          {
+            potholes.filter(
+              p =>
+                p.source?.includes("AI") ||
+                p.source?.includes("User") ||
+                p.source?.includes("YOLO") ||
+                p.id?.includes("PTH-CSV")
+            ).length
+          }
+          {" | "}
+          India Dataset:
+          {" "}
+          {
+            potholes.filter(
+              p =>
+                p.source?.includes("Global")
+            ).length
+          }
+
+        </div>
+
+      )}
+
+
+      {/* ================================================== */}
+      {/* MAP */}
+      {/* ================================================== */}
+
+      <MapContainer
+
+        center={
+          defaultCenter
+        }
+
+        zoom={
+          5
+        }
+
+        scrollWheelZoom={
+          true
+        }
+
+        style={{
+
+          height:
+            "100%",
+
+          width:
+            "100%",
+
+          minHeight:
+            "500px",
+
+          borderRadius:
+            "0.75rem",
+
+        }}
+
+      >
+
+        {/* ================================================= */}
+        {/* OPEN STREET MAP */}
+        {/* ================================================= */}
+
+        <TileLayer
+
+          attribution="
+            &copy; OpenStreetMap contributors
+          "
+
+          url="
+            https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png
+          "
+
+        />
+
+
+        {/* ================================================= */}
+        {/* MAP CONTROLLER */}
+        {/* ================================================= */}
+
+        <MapController
+
+          center={
+            center
+          }
+
+          selected={
+            selected
+          }
+
+          allPotholes={
+            potholes
+          }
+
+          focusLocation={
+            focusLocation
+          }
+
+        />
+
+
+        {/* ================================================= */}
+        {/* MARKERS */}
+        {/* ================================================= */}
+
+        {visiblePotholes.map(
+
+          pothole => (
+
+            <CircleMarker
+
+              key={
+                pothole.id
+              }
+
+              center={[
+
+                pothole.latitude,
+
+                pothole.longitude,
+
+              ]}
+
+              radius={
+
+                SEVERITY_RADIUS[
+                  pothole.severity
+                ]
+
+              }
+
+              pathOptions={{
+
+                color:
+
+                  SEVERITY_COLOR[
+                    pothole.severity
+                  ],
+
+                fillColor:
+
+                  SEVERITY_COLOR[
+                    pothole.severity
+                  ],
+
+                fillOpacity:
+                  0.85,
+
+                weight:
+
+                  selected?.id ===
+                  pothole.id
+
+                    ? 5
+
+                    : 2,
+
+              }}
+
+
+              eventHandlers={{
+
+                click: () => {
+
+                  onSelect(
+                    pothole
+                  );
+
+                },
+
+              }}
+
+            >
+
+              <Popup>
+
+                <div
+                  className="
+                    min-w-[240px]
+                  "
+                >
+
+                  <h3
+                    className="
+                      font-bold
+                      text-lg
+                      mb-3
+                    "
+                  >
+
+                    🚧 Pothole
+                  </h3>
+
+                  <p>
+                    <strong>
+                      Address:
+                    </strong>{" "}
+                    {
+                      pothole.address ||
+                      pothole.street ||
+                      "Highway Apartment Mumbai Maharashtra"
+                    }
+                  </p>
+
+                  <p>
+                    <strong>
+                      Confidence:
+                    </strong>{" "}
+                    {typeof pothole.confidence === "string"
+                      ? pothole.confidence
+                      : `${(Number(pothole.confidence || 0) * (Number(pothole.confidence || 0) <= 1 ? 100 : 1)).toFixed(0)}%`}
+                  </p>
+
+                  {pothole.date && (
+                    <p>
+                      <strong>
+                        Date:
+                      </strong>{" "}
+                      {pothole.date}
+                    </p>
+                  )}
+
+                  {pothole.time && (
+                    <p>
+                      <strong>
+                        Time:
+                      </strong>{" "}
+                      {pothole.time}
+                    </p>
+                  )}
+
+                  <p>
+                    <strong>
+                      Source:
+                    </strong>{" "}
+                    {
+                      pothole.source || "AI Detected"
+                    }
+                  </p>
+
+
+                  {pothole.image_url && (
+
+                    <img
+
+                      src={
+                        pothole.image_url
+                      }
+
+                      alt="Pothole"
+
+                      className="
+                        mt-3
+                        w-full
+                        rounded-lg
+                      "
+
+                    />
+
+                  )}
+
+                </div>
+
+              </Popup>
+
+            </CircleMarker>
+
+          )
+
+        )}
+
+      </MapContainer>
+
+    </div>
+
   );
+
 }

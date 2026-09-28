@@ -7,16 +7,68 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
+# Node & Frontend Build
+node_modules/
+dist/
+dist-ssr/
 *.local
 
-# Editor directories and files
+# Virtual Environments
+.venv/
+.venv312/
+venv/
+env/
+backend/venv/
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Environment Files
+.env
+.env.*
+!.env.example
+backend/.env
+
+# YOLO & Machine Learning Weights
+*.pt
+!backend/models/best.pt
+
+# Backend Generated Folders
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/outputs/*
+!backend/outputs/.gitkeep
+backend/inference/*
+!backend/inference/.gitkeep
+backend/inference_images/*
+!backend/inference_images/.gitkeep
+backend/runs/
+backend/results/
+runs/
+datasets/
+outputs/
+uploads/
+
+# Large Datasets
+mapdataset/
+
+# Android / Capacitor Build
+android/app/build/
+android/.gradle/
+android/build/
+android/app/build.gradle.user
+.gradle/
+
+# Editor & OS files
 .vscode/*
 !.vscode/extensions.json
-.idea
+.idea/
 .DS_Store
+Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
