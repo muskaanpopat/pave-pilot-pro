@@ -29,4 +29,4 @@ USER appuser
 
 EXPOSE 10000
 
-CMD ["sh", "-c", "gunicorn -w 1 --threads 2 --max-requests 250 --max-requests-jitter 25 --timeout 120 -b 0.0.0.0:${PORT:-10000} --chdir /app/backend app:app"]
+CMD ["sh", "-c", "gunicorn --preload -w 1 --threads 2 --max-requests 250 --max-requests-jitter 25 --timeout 120 -b 0.0.0.0:${PORT:-10000} --chdir /app/backend app:app"]

@@ -641,10 +641,16 @@ def _seed_csv_potholes(conn: UnifiedConnection, backend: str, base_dir: Path) ->
 
     cur = None
     try:
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT COUNT(*) AS cnt FROM potholes WHERE external_id LIKE %s", ("PTH-CSV-%",))
+        existing_row = cur.fetchone() or {}
+        if int(existing_row.get("cnt", 0) or 0) > 0:
+            return
+
         with open(csv_file, mode="r", encoding="utf-8") as f:
             reader = list(csv.DictReader(f))
 
-        cur = conn.cursor(dictionary=True)
+        batch_params = []
         for idx, row in enumerate(reader):
             ext_id = f"PTH-CSV-{idx + 1:03d}"
             try:
@@ -671,7 +677,7 @@ def _seed_csv_potholes(conn: UnifiedConnection, backend: str, base_dir: Path) ->
             date_val = str(row.get("Date", "")).strip()
             time_val = str(row.get("Time", "")).strip()
 
-            params = (
+            batch_params.append((
                 ext_id,
                 lat,
                 lng,
@@ -683,31 +689,58 @@ def _seed_csv_potholes(conn: UnifiedConnection, backend: str, base_dir: Path) ->
                 source,
                 date_val,
                 time_val,
-            )
+                1,
+            ))
 
-            if backend == "mysql":
-                cur.execute(
+        if not batch_params:
+            return
+
+        if backend == "postgres" and psycopg2 is not None:
+            raw_cur = conn._conn.cursor()
+            try:
+                psycopg2.extras.execute_values(
+                    raw_cur,
                     """
                     INSERT INTO potholes
                     (external_id, latitude, longitude, severity, confidence, reported, depth, street, source, date, time, detections_count)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)
-                    ON DUPLICATE KEY UPDATE external_id = external_id
-                    """,
-                    params,
-                )
-            else:
-                cur.execute(
-                    """
-                    INSERT INTO potholes
-                    (external_id, latitude, longitude, severity, confidence, reported, depth, street, source, date, time, detections_count)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)
+                    VALUES %s
                     ON CONFLICT (external_id) DO NOTHING
                     """,
-                    params,
+                    batch_params,
                 )
+            finally:
+                raw_cur.close()
+        elif backend == "mysql":
+            raw_cur = conn._conn.cursor()
+            try:
+                raw_cur.executemany(
+                    """
+                    INSERT INTO potholes
+                    (external_id, latitude, longitude, severity, confidence, reported, depth, street, source, date, time, detections_count)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE external_id = external_id
+                    """,
+                    batch_params,
+                )
+            finally:
+                raw_cur.close()
+        else:
+            raw_cur = conn._conn.cursor()
+            try:
+                raw_cur.executemany(
+                    """
+                    INSERT INTO potholes
+                    (external_id, latitude, longitude, severity, confidence, reported, depth, street, source, date, time, detections_count)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (external_id) DO NOTHING
+                    """,
+                    batch_params,
+                )
+            finally:
+                raw_cur.close()
 
         conn.commit()
-        print(f"Seeded {len(reader)} CSV potholes into {backend} database.")
+        print(f"Seeded {len(batch_params)} CSV potholes into {backend} database.")
     except Exception as err:
         conn.rollback()
         print("ERROR SEEDING CSV POTHOLES:", str(err))
