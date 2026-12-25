@@ -10,7 +10,7 @@
 # from flask_cors import CORS
 # from PIL import Image
 
-# from predict import predict_image
+# from predict import get_model_info, predict_image
 
 
 # # ============================================================
@@ -4263,7 +4263,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-from predict import predict_image
+from predict import get_model_info, predict_image
 from crack_detector import crack_detector
 from db_adapter import (
     get_db_backend,
@@ -6809,12 +6809,14 @@ def suggest_routes():
 def home():
     database_status = test_database_connection()
     db_info = get_database_info()
+    model_info = get_model_info()
 
     return jsonify({
         "success": database_status,
         "status": "success" if database_status else "database_error",
         "message": "INFRASCAN YOLO backend is running.",
-        "model_loaded": True,
+        "model_loaded": model_info.get("loaded", True),
+        "model": model_info,
         "database": {
             "backend": db_info.get("backend"),
             "host": db_info.get("host"),
@@ -6835,9 +6837,11 @@ def home():
 def health_check():
     database_status = test_database_connection()
     db_info = get_database_info()
+    model_info = get_model_info()
     return jsonify({
         "status": "ok" if database_status else "degraded",
-        "model_loaded": True,
+        "model_loaded": model_info.get("loaded", True),
+        "model_engine": model_info.get("engine"),
         "database_connected": database_status,
         "database_backend": db_info.get("backend"),
     }), 200 if database_status else 503
@@ -6977,6 +6981,11 @@ def detect():
                 ],
                 "detections": []
             }
+        finally:
+            try:
+                inference_path.unlink(missing_ok=True)
+            except Exception:
+                pass
 
         original_image_url = (
             create_file_url(
@@ -7029,6 +7038,11 @@ def detect():
             "inference_time_ms":
                 prediction.get(
                     "inference_time_ms"
+                ),
+
+            "engine":
+                prediction.get(
+                    "engine"
                 ),
 
             "detections":

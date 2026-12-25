@@ -44,6 +44,8 @@ backend/.env
 # YOLO & Machine Learning Weights
 *.pt
 !backend/models/best.pt
+*.onnx
+!backend/models/best.onnx
 
 # Backend Generated Folders
 backend/uploads/*

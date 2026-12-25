@@ -3,10 +3,11 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     FLASK_ENV=production \
-    PORT=7860 \
+    PORT=10000 \
+    ORT_INTRA_THREADS=1 \
     YOLO_CONFIG_DIR=/tmp/infrascan_ultralytics
 
-# Minimal runtime system libraries for OpenCV headless & Pillow
+# Minimal runtime system libraries for OpenCV headless & ONNX Runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libgomp1 \
@@ -14,28 +15,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Install CPU-only PyTorch first to keep image compact and fast
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu \
-        torch==2.5.1+cpu \
-        torchvision==0.20.1+cpu
-
 COPY backend/requirements.txt /app/backend/requirements.txt
-
-# Install remaining backend dependencies (excluding cuda torch wheels)
-RUN grep -vE '^(torch|torchvision)\b' /app/backend/requirements.txt > /tmp/req_nocuda.txt && \
-    pip install --no-cache-dir -r /tmp/req_nocuda.txt && \
-    rm -f /tmp/req_nocuda.txt
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r /app/backend/requirements.txt
 
 COPY backend /app/backend
 
-# Create non-root user for container security (required by Hugging Face Spaces)
 RUN useradd -m -u 1000 appuser && \
     mkdir -p /app/backend/uploads /app/backend/outputs /app/backend/inference /app/backend/data /tmp/infrascan_ultralytics && \
     chown -R appuser:appuser /app /tmp/infrascan_ultralytics
 
 USER appuser
 
-EXPOSE 7860
+EXPOSE 10000
 
-CMD ["sh", "-c", "gunicorn -w 1 --threads 4 -b 0.0.0.0:${PORT:-7860} --timeout 120 --chdir /app/backend app:app"]
+CMD ["sh", "-c", "gunicorn -w 1 --threads 2 --max-requests 250 --max-requests-jitter 25 --timeout 120 -b 0.0.0.0:${PORT:-10000} --chdir /app/backend app:app"]

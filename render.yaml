@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: infrascan-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: deploy-production
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: ORT_INTRA_THREADS
+        value: "1"
+      - key: FLASK_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: PUBLIC_BACKEND_URL
+        sync: false
