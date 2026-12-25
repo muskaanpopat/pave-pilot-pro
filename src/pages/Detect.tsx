@@ -627,7 +627,7 @@ import {
 } from "@capacitor/camera";
 
 import { Geolocation } from "@capacitor/geolocation";
-import { BACKEND_URL, checkBackendHealth, getAuthHeaders } from "@/lib/apiConfig";
+import { BACKEND_URL, checkBackendHealth, fetchWithWakeupRetry, getAuthHeaders } from "@/lib/apiConfig";
 
 
 
@@ -1795,7 +1795,7 @@ export default function Detect() {
     try {
       let response: Response;
       try {
-        response = await fetch(
+        response = await fetchWithWakeupRetry(
           `${BACKEND_URL}/detect`,
           {
             method: "POST",
@@ -2582,7 +2582,8 @@ export default function Detect() {
         bg-black
         text-white
         px-4
-        py-5
+        pt-24
+        pb-6
         sm:px-6
         lg:px-8
       "

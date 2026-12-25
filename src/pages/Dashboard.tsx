@@ -50,6 +50,7 @@ export default function Dashboard() {
         bg-black
         text-white
         p-6
+        pt-24
       "
     >
 

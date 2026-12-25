@@ -56,6 +56,47 @@ export function getBackendHealthUrl(): string {
   return `${getBackendUrl()}/health`;
 }
 
+const RETRYABLE_GATEWAY_STATUSES = new Set([502, 503, 504]);
+
+export async function fetchWithWakeupRetry(
+  url: string,
+  init: RequestInit = {},
+  maxRetries = 3
+): Promise<Response> {
+  const retryDelaysMs = [3500, 6000, 9000];
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const response = await fetch(url, init);
+      if (
+        RETRYABLE_GATEWAY_STATUSES.has(response.status) &&
+        attempt < maxRetries
+      ) {
+        const delay = retryDelaysMs[attempt] ?? 6000;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
+      return response;
+    } catch (err) {
+      lastError = err;
+      if (attempt >= maxRetries) {
+        throw err;
+      }
+      // Ping /health quietly to help wake a sleeping Render instance before retrying
+      try {
+        await fetch(getBackendHealthUrl(), { method: "GET", cache: "no-store" });
+      } catch {
+        // Ignore wakeup probe error; wait before next attempt
+      }
+      const delay = retryDelaysMs[attempt] ?? 6000;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("Failed to fetch");
+}
+
 export async function checkBackendHealth(): Promise<{
   ok: boolean;
   url: string;

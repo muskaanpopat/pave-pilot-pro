@@ -762,7 +762,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { BACKEND_URL, checkBackendHealth } from "@/lib/apiConfig";
+import { BACKEND_URL, checkBackendHealth, fetchWithWakeupRetry } from "@/lib/apiConfig";
 import {
   Scan,
   Mail,
@@ -858,7 +858,7 @@ export default function Auth() {
 
     let response: Response;
     try {
-      response = await fetch(
+      response = await fetchWithWakeupRetry(
         `${BACKEND_URL}/signup`,
         {
           method: "POST",
@@ -954,7 +954,7 @@ export default function Auth() {
 
     let response: Response;
     try {
-      response = await fetch(
+      response = await fetchWithWakeupRetry(
         `${BACKEND_URL}/login`,
         {
           method: "POST",

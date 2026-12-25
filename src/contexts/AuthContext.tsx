@@ -5,7 +5,7 @@ import {
   useState,
   ReactNode,
 } from "react";
-import { BACKEND_URL, TOKEN_STORAGE_KEY, USER_STORAGE_KEY, getAuthHeaders } from "@/lib/apiConfig";
+import { BACKEND_URL, TOKEN_STORAGE_KEY, USER_STORAGE_KEY, fetchWithWakeupRetry, getAuthHeaders } from "@/lib/apiConfig";
 
 export interface User {
   id: number;
@@ -110,7 +110,7 @@ export function AuthProvider({
 
     const initializeAuth = async () => {
       try {
-        const response = await fetch(
+        const response = await fetchWithWakeupRetry(
           `${BACKEND_URL}/me`,
           {
             method: "GET",
@@ -119,7 +119,8 @@ export function AuthProvider({
               Accept: "application/json",
               ...getAuthHeaders(),
             },
-          }
+          },
+          2
         );
 
         if (!mounted) {
