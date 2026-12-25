@@ -1,3 +1,5 @@
+import { BACKEND_URL } from "@/lib/apiConfig";
+
 export interface LocationPreset {
   name: string;
   lat: number;
@@ -257,7 +259,7 @@ export async function searchMumbaiNominatim(query: string): Promise<LocationPres
 // Fetch Selected/Confirmed Potholes from INFRASCAN Backend API
 export async function fetchInfrascanSelectedPotholes(): Promise<PotholeData[]> {
   try {
-    const backendUrl = import.meta.env.VITE_INFRASCAN_BACKEND_URL || "http://192.168.0.140:5000";
+    const backendUrl = BACKEND_URL;
     const res = await fetch(`${backendUrl}/potholes`);
     if (res.ok) {
       const data = await res.json();
@@ -454,7 +456,7 @@ export async function calculateOSRMPath(
 
     analyzed.forEach((r, idx) => {
       if (idx === 0) {
-        r.name = "Safest Route";
+        r.name = "Recommended Route";
         r.status = "recommended";
         r.color = "#22c55e";
         r.description = `${r.description} Fewest potholes and lowest overall risk index.`;
@@ -511,7 +513,7 @@ function generateInterpolatedRoutes(
   return [
     {
       id: "R1",
-      name: "Safest Route",
+      name: "Recommended Route",
       distance: `${(distKm * 1.1).toFixed(1)} km`,
       distanceValMeters: distMeters * 1.1,
       time: `${Math.round(distKm * 2.2)} min`,

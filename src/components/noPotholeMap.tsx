@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BACKEND_URL } from "@/lib/apiConfig";
 import {
   MapContainer,
   TileLayer,
@@ -121,7 +122,7 @@ export default function PotholeMap({
 
     const loadPotholes = async () => {
       try {
-        const backendUrl = import.meta.env.VITE_INFRASCAN_BACKEND_URL || "http://192.168.0.140:5000";
+        const backendUrl = BACKEND_URL;
         const response = await fetch(
           `${backendUrl}/potholes`
         );

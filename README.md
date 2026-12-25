@@ -393,6 +393,32 @@ sequenceDiagram
 
 ---
 
+## 🚀 Cloud Production Deployment
+
+INFRASCAN is configured for free, reliable production hosting using:
+- **Frontend (React + Vite SPA):** [Vercel](https://vercel.com) (`vercel.json`)
+- **Backend + YOLOv8n AI Model:** [Hugging Face Spaces](https://huggingface.co/spaces) Docker SDK (`Dockerfile`, 16 GB RAM / 2 vCPU free tier)
+- **Persistent Database & Image Fallback:** Managed PostgreSQL via `DATABASE_URL` (e.g. Supabase / Neon free tier), with MySQL and SQLite compatibility (`backend/db_adapter.py`)
+
+### 1. Deploy Backend to Hugging Face Spaces (Docker)
+1. Create a new **Space** on Hugging Face using the **Docker** SDK (CPU Basic — Free, 16 GB RAM).
+2. Push the repository (or upload `Dockerfile`, `.dockerignore`, and `backend/` including `backend/models/best.pt`).
+3. Configure Space **Settings → Variables & Secrets**:
+   - `FLASK_ENV=production`
+   - `FLASK_SECRET_KEY=<random-64-char-secret>`
+   - `DATABASE_URL=<your-postgresql-connection-string>` (optional; falls back to SQLite if omitted)
+   - `CORS_ORIGINS=https://<your-vercel-app>.vercel.app`
+4. Verify `GET https://<your-space>.hf.space/health` returns `{"status": "ok", "model_loaded": true}`.
+
+### 2. Deploy Frontend to Vercel
+1. Import the GitHub repository in Vercel (framework preset: **Vite**, `vercel.json` handles SPA routing).
+2. Set Environment Variables in Vercel:
+   - `VITE_API_URL=https://<your-space>.hf.space`
+   - `VITE_INFRASCAN_BACKEND_URL=https://<your-space>.hf.space`
+3. Deploy and test the live HTTPS site across desktop and mobile.
+
+---
+
 ## 🔮 Future Scope
 
 - 📹 **Real-Time Dashcam Video Stream Processing**: Continuous frame-by-frame detection for fleet vehicles and city buses.

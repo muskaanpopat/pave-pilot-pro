@@ -679,17 +679,34 @@
 
 
 
+import os
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 import cv2
+import numpy as np
+
+BASE_DIR = Path(__file__).resolve().parent
+
+# Ensure Ultralytics writes config to a writable directory in containers/sandboxes
+if not os.environ.get("YOLO_CONFIG_DIR"):
+    _tmp_yolo_dir = Path(tempfile.gettempdir()) / "infrascan_ultralytics"
+    try:
+        _tmp_yolo_dir.mkdir(parents=True, exist_ok=True)
+        os.environ["YOLO_CONFIG_DIR"] = str(_tmp_yolo_dir)
+    except Exception:
+        _local_yolo_dir = BASE_DIR / ".ultralytics"
+        _local_yolo_dir.mkdir(parents=True, exist_ok=True)
+        os.environ["YOLO_CONFIG_DIR"] = str(_local_yolo_dir)
+
 from ultralytics import YOLO
 
 
 # ============================================================
 # PATHS
 # ============================================================
-
-BASE_DIR = Path(__file__).resolve().parent
 
 MODEL_PATH = (
     BASE_DIR
@@ -789,6 +806,28 @@ if not MODEL_PATH.exists():
 model = YOLO(
     str(MODEL_PATH)
 )
+
+_MODEL_LOCK = threading.Lock()
+
+
+def warmup_model():
+    """Run a single lightweight warmup pass so the first live request is fast."""
+    try:
+        dummy = np.zeros((64, 64, 3), dtype=np.uint8)
+        with _MODEL_LOCK:
+            model.predict(
+                source=dummy,
+                imgsz=IMAGE_SIZE,
+                conf=CONFIDENCE_THRESHOLD,
+                iou=IOU_THRESHOLD,
+                device=DEVICE,
+                verbose=False,
+            )
+    except Exception as err:
+        print(f"Model warmup warning: {err}")
+
+
+warmup_model()
 
 
 print()
@@ -1220,21 +1259,26 @@ def predict_image(
     # RUN YOLO
     # ========================================================
 
-    results = model.predict(
+    infer_start = time.perf_counter()
 
-        source=str(input_path),
+    with _MODEL_LOCK:
+        results = model.predict(
 
-        imgsz=IMAGE_SIZE,
+            source=str(input_path),
 
-        conf=CONFIDENCE_THRESHOLD,
+            imgsz=IMAGE_SIZE,
 
-        iou=IOU_THRESHOLD,
+            conf=CONFIDENCE_THRESHOLD,
 
-        device=DEVICE,
+            iou=IOU_THRESHOLD,
 
-        verbose=False
+            device=DEVICE,
 
-    )
+            verbose=False
+
+        )
+
+    inference_time_ms = round((time.perf_counter() - infer_start) * 1000, 2)
 
 
     if not results:
@@ -1860,6 +1904,9 @@ def predict_image(
 
         "overall_severity":
             overall_severity,
+
+        "inference_time_ms":
+            inference_time_ms,
 
         "detections":
             detections,

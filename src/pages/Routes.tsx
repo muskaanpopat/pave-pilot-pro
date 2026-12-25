@@ -13,6 +13,7 @@ import {
   LocateFixed,
   RefreshCw,
   Search,
+  ShieldCheck,
 } from "lucide-react";
 
 import {
@@ -43,6 +44,12 @@ type RouteStatus =
   | "recommended"
   | "alternate"
   | "avoid";
+
+export type DataConfidence =
+  | "HIGH"
+  | "MEDIUM"
+  | "LOW"
+  | "INSUFFICIENT DATA";
 
 interface Pothole {
   id?: string | number;
@@ -80,11 +87,21 @@ interface RouteOption {
 
   distance: string;
 
+  distance_km?: number;
+
   time: string;
 
   potholes: number;
 
-  healthScore: number;
+  healthScore: number | null;
+
+  roadHealth?: string;
+
+  healthLabel?: string;
+
+  dataConfidence: DataConfidence;
+
+  potholeDensity?: number;
 
   status: RouteStatus;
 
@@ -105,11 +122,7 @@ interface GeocodedLocation {
   longitude: number;
 }
 
-// ============================================================
-// API
-// ============================================================
-
-const API_BASE = import.meta.env.VITE_INFRASCAN_BACKEND_URL || "http://192.168.0.140:5000";
+import { BACKEND_URL as API_BASE } from "@/lib/apiConfig";
 
 // ============================================================
 // DEFAULT MAP
@@ -126,6 +139,84 @@ const DEFAULT_ZOOM = 5;
 // HELPERS
 // ============================================================
 
+function calculateRoadHealthAndConfidence(
+  distanceKm: number | undefined,
+  potholesCount: number,
+  severityBreakdown: SeverityBreakdown
+): {
+  healthScore: number | null;
+  roadHealth: string;
+  healthLabel: string;
+  dataConfidence: DataConfidence;
+  potholeDensity: number;
+} {
+  if (!distanceKm || distanceKm <= 0) {
+    return {
+      healthScore: null,
+      roadHealth: "Insufficient Data",
+      healthLabel: "INSUFFICIENT DATA",
+      dataConfidence: "INSUFFICIENT DATA",
+      potholeDensity: 0,
+    };
+  }
+
+  const density = Number((potholesCount / distanceKm).toFixed(2));
+
+  // Case 3 & Case 4: Zero known potholes -> DO NOT give 100/100 score.
+  if (potholesCount === 0) {
+    return {
+      healthScore: null,
+      roadHealth: "Insufficient Data",
+      healthLabel: "INSUFFICIENT DATA",
+      dataConfidence: "LOW",
+      potholeDensity: 0,
+    };
+  }
+
+  const minor = severityBreakdown?.minor || 0;
+  const moderate = severityBreakdown?.moderate || 0;
+  const severe = severityBreakdown?.severe || 0;
+
+  const weightedPotholes = minor * 1 + moderate * 2 + severe * 3;
+
+  // 1. Normalized Pothole Density Penalty (0 - 100)
+  const densityPenalty = 100.0 * (1.0 - Math.exp(-density / 3.5));
+
+  // 2. Normalized Severity Penalty (0 - 100) based on average severity (1.0 to 3.0)
+  const avgSeverity = weightedPotholes / potholesCount;
+  const severityPenalty = 100.0 * Math.max(0.0, Math.min(1.0, (avgSeverity - 1.0) / 2.0));
+
+  // 3. Weighted combined penalty and score
+  const combinedPenalty = (densityPenalty * 0.60) + (severityPenalty * 0.40);
+  const healthScore = Math.max(0, Math.min(100, Math.round(100.0 - combinedPenalty)));
+
+  let healthLabel = "POOR";
+  if (healthScore >= 60) {
+    healthLabel = "GOOD";
+  } else if (healthScore >= 40) {
+    healthLabel = "FAIR";
+  } else {
+    healthLabel = "POOR";
+  }
+
+  let dataConfidence: DataConfidence = "LOW";
+  if (potholesCount >= 5) {
+    dataConfidence = "HIGH";
+  } else if (potholesCount >= 2) {
+    dataConfidence = "MEDIUM";
+  } else {
+    dataConfidence = "LOW";
+  }
+
+  return {
+    healthScore,
+    roadHealth: `${healthScore} / 100`,
+    healthLabel,
+    dataConfidence,
+    potholeDensity: density,
+  };
+}
+
 function severityColor(
   severity?: Severity
 ) {
@@ -141,17 +232,37 @@ function severityColor(
 }
 
 function healthColor(
-  score: number
+  score: number | null | undefined
 ) {
-  if (score >= 70) {
-    return "text-severity-minor";
+  if (score === null || score === undefined) {
+    return "text-muted-foreground";
   }
 
-  if (score >= 50) {
-    return "text-severity-moderate";
+  if (score >= 60) {
+    return "text-emerald-400";
+  }
+
+  if (score >= 40) {
+    return "text-amber-400";
   }
 
   return "text-severity-severe";
+}
+
+function confidenceBadgeColor(confidence: DataConfidence) {
+  if (confidence === "HIGH") {
+    return "bg-emerald-500/10 text-emerald-400 border-emerald-500/20";
+  }
+
+  if (confidence === "MEDIUM") {
+    return "bg-amber-500/10 text-amber-400 border-amber-500/20";
+  }
+
+  if (confidence === "LOW") {
+    return "bg-orange-500/10 text-orange-400 border-orange-500/20";
+  }
+
+  return "bg-surface-2 text-muted-foreground border-border";
 }
 
 function potholeColor(
@@ -604,18 +715,6 @@ function normalizeRoute(
     );
 
   // ----------------------------------------------------------
-  // HEALTH
-  // ----------------------------------------------------------
-
-  const healthScore =
-    Number(
-      route.healthScore ??
-      route.health_score ??
-      route.road_health ??
-      100
-    );
-
-  // ----------------------------------------------------------
   // SEVERITY
   // ----------------------------------------------------------
 
@@ -657,6 +756,7 @@ function normalizeRoute(
     route.distance ??
     0;
 
+  let distanceKm = 0;
   let distance =
     "—";
 
@@ -665,6 +765,7 @@ function normalizeRoute(
     "number"
   ) {
 
+    distanceKm = distanceValue;
     distance =
       `${distanceValue.toFixed(
         1
@@ -674,6 +775,11 @@ function normalizeRoute(
     typeof distanceValue ===
     "string"
   ) {
+
+    const parsed = parseFloat(distanceValue.replace(/[^0-9.]/g, ""));
+    if (Number.isFinite(parsed)) {
+      distanceKm = parsed;
+    }
 
     distance =
       distanceValue
@@ -716,6 +822,57 @@ function normalizeRoute(
   }
 
   // ----------------------------------------------------------
+  // HEALTH & DATA CONFIDENCE
+  // ----------------------------------------------------------
+
+  const healthEval = calculateRoadHealthAndConfidence(
+    distanceKm,
+    potholes,
+    severityBreakdown
+  );
+
+  const rawScore =
+    route.healthScore ??
+    route.health_score ??
+    route.road_health_score;
+
+  const healthScore =
+    rawScore !== undefined && rawScore !== null
+      ? Number(rawScore)
+      : healthEval.healthScore;
+
+  const roadHealth =
+    route.roadHealth ??
+    route.road_health ??
+    healthEval.roadHealth;
+
+  let healthLabel =
+    route.healthLabel ??
+    route.health_label ??
+    route.road_health_label ??
+    healthEval.healthLabel;
+
+  if (healthScore !== null && healthScore !== undefined && Number.isFinite(healthScore)) {
+    if (healthScore >= 60) {
+      healthLabel = "GOOD";
+    } else if (healthScore >= 40) {
+      healthLabel = "FAIR";
+    } else {
+      healthLabel = "POOR";
+    }
+  }
+
+  const dataConfidence =
+    route.dataConfidence ??
+    route.data_confidence ??
+    healthEval.dataConfidence;
+
+  const potholeDensity =
+    route.potholeDensity ??
+    route.pothole_density ??
+    healthEval.potholeDensity;
+
+  // ----------------------------------------------------------
   // RETURN
   // ----------------------------------------------------------
 
@@ -731,7 +888,7 @@ function normalizeRoute(
       route.name ??
       (
         index === 0
-          ? "Safest Route"
+          ? "Recommended Route"
           : index === 1
             ? "Alternate Route"
             : "Avoid Route"
@@ -739,18 +896,24 @@ function normalizeRoute(
 
     distance,
 
+    distance_km: distanceKm,
+
     time,
 
     potholes,
 
     healthScore:
-      Math.max(
-        0,
-        Math.min(
-          100,
-          healthScore
-        )
-      ),
+      healthScore !== null && Number.isFinite(healthScore)
+        ? Math.max(0, Math.min(100, healthScore))
+        : null,
+
+    roadHealth,
+
+    healthLabel,
+
+    dataConfidence,
+
+    potholeDensity,
 
     status,
 
@@ -768,14 +931,16 @@ function normalizeRoute(
         status ===
         "recommended"
 
-          ? "Route with the lowest known pothole exposure."
+          ? `Lowest pothole exposure with ${potholes} known pothole${
+              potholes === 1 ? "" : "s"
+            } on the route.`
 
           : status ===
             "alternate"
 
-            ? "Alternative route with slightly higher pothole exposure."
+            ? `Alternative route with ${potholes} known potholes.`
 
-            : "Route with comparatively higher pothole exposure."
+            : `Higher pothole exposure with ${potholes} known potholes.`
       ),
 
     severityBreakdown,
@@ -1711,125 +1876,21 @@ export default function Routes() {
         }
 
         // ====================================================
-        // SORT ROUTES
+        // PRESERVE BACKEND ROUTE RANKING
         //
-        // 1. Fewer potholes
-        // 2. Higher health
-        // 3. Fewer severe potholes
+        // Backend ranks routes by Route Optimization Score
+        // (60% distance cost + 40% pothole risk).
         // ====================================================
 
-        normalizedRoutes =
-          [
-            ...normalizedRoutes,
-          ].sort(
-            (
-              a,
-              b
-            ) => {
+        const statusOrder: Record<RouteStatus, number> = {
+          recommended: 0,
+          alternate: 1,
+          avoid: 2,
+        };
 
-              if (
-                a.potholes !==
-                b.potholes
-              ) {
-
-                return (
-                  a.potholes -
-                  b.potholes
-                );
-              }
-
-              if (
-                a.healthScore !==
-                b.healthScore
-              ) {
-
-                return (
-                  b.healthScore -
-                  a.healthScore
-                );
-              }
-
-              return (
-                a.severityBreakdown
-                  .severe -
-                b.severityBreakdown
-                  .severe
-              );
-
-            }
-          );
-
-        // ====================================================
-        // ASSIGN STATUS
-        // ====================================================
-
-        normalizedRoutes =
-          normalizedRoutes.map(
-            (
-              route,
-              index
-            ) => {
-
-              let status:
-                RouteStatus;
-
-              if (
-                index === 0
-              ) {
-
-                status =
-                  "recommended";
-
-              } else if (
-                index === 1
-              ) {
-
-                status =
-                  "alternate";
-
-              } else {
-
-                status =
-                  "avoid";
-              }
-
-              return {
-
-                ...route,
-
-                status,
-
-                name:
-                  index === 0
-                    ? "Safest Route"
-                    : index === 1
-                      ? "Alternate Route"
-                      : "Avoid Route",
-
-                color:
-                  routeColor(
-                    status
-                  ),
-
-                description:
-                  index === 0
-
-                    ? `Lowest pothole exposure with ${route.potholes} known pothole${
-                        route.potholes === 1
-                          ? ""
-                          : "s"
-                      } on the route.`
-
-                    : index === 1
-
-                      ? `Alternative route with ${route.potholes} known potholes.`
-
-                      : `Higher pothole exposure with ${route.potholes} known potholes.`,
-
-              };
-
-            }
-          );
+        normalizedRoutes = [...normalizedRoutes].sort(
+          (a, b) => (statusOrder[a.status] ?? 99) - (statusOrder[b.status] ?? 99)
+        );
 
         // ====================================================
         // SAVE
@@ -1840,7 +1901,7 @@ export default function Routes() {
         );
 
         // ====================================================
-        // SELECT SAFEST ROUTE
+        // SELECT RECOMMENDED ROUTE
         // ====================================================
 
         setSelected(
@@ -2178,7 +2239,7 @@ export default function Routes() {
                     "
                   />
 
-                  Finding safest route...
+                  Finding recommended route...
 
                 </>
 
@@ -2434,7 +2495,8 @@ export default function Routes() {
           className="
             grid
             grid-cols-2
-            md:grid-cols-4
+            md:grid-cols-3
+            lg:grid-cols-5
             gap-4
             mb-5
           "
@@ -2607,7 +2669,7 @@ export default function Routes() {
               >
 
                 {activeRoute
-                  ? `${activeRoute.potholes} detected`
+                  ? `${activeRoute.potholes} known pothole${activeRoute.potholes === 1 ? "" : "s"}`
                   : "—"}
 
               </p>
@@ -2651,23 +2713,84 @@ export default function Routes() {
                 Road Health
               </p>
 
-              <p
-                className={`
-                  text-sm
-                  font-semibold
-                  ${
-                    activeRoute
-                      ? healthColor(
-                          activeRoute.healthScore
-                        )
-                      : "text-foreground"
-                  }
-                `}
-              >
+              <div className="flex items-center gap-1.5 flex-wrap">
 
-                {activeRoute
-                  ? `${activeRoute.healthScore}/100`
-                  : "—"}
+                <p
+                  className={`
+                    text-sm
+                    font-semibold
+                    ${
+                      activeRoute
+                        ? healthColor(
+                            activeRoute.healthScore
+                          )
+                        : "text-foreground"
+                    }
+                  `}
+                >
+
+                  {activeRoute
+                    ? (activeRoute.healthScore !== null && activeRoute.healthScore !== undefined
+                        ? `${activeRoute.healthScore} / 100`
+                        : "INSUFFICIENT DATA")
+                    : "—"}
+
+                </p>
+
+                {activeRoute && activeRoute.healthLabel && activeRoute.healthScore !== null && (
+                  <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${healthColor(activeRoute.healthScore)} bg-surface-2`}>
+                    {activeRoute.healthLabel}
+                  </span>
+                )}
+
+              </div>
+
+            </div>
+
+          </div>
+
+          {/* DATA CONFIDENCE */}
+
+          <div
+            className="
+              rounded-xl
+              border
+              border-border
+              bg-surface-1
+              p-4
+              flex
+              items-center
+              gap-3
+            "
+          >
+
+            <ShieldCheck
+              className="
+                w-4
+                h-4
+                text-primary
+                flex-shrink-0
+              "
+            />
+
+            <div>
+
+              <p
+                className="
+                  text-xs
+                  text-muted-foreground
+                "
+              >
+                Data Confidence
+              </p>
+
+              <p className="text-sm font-semibold text-foreground mt-0.5">
+
+                {activeRoute ? (
+                  <span className={`inline-block px-2 py-0.5 text-xs font-mono font-bold rounded-full border ${confidenceBadgeColor(activeRoute.dataConfidence)}`}>
+                    {activeRoute.dataConfidence}
+                  </span>
+                ) : "—"}
 
               </p>
 
@@ -3017,9 +3140,9 @@ export default function Routes() {
                           )}
                         `}
                       >
-                        {
-                          route.healthScore
-                        }/100
+                        {route.healthScore !== null && route.healthScore !== undefined
+                          ? `${route.healthScore}/100 ${route.healthLabel ? `(${route.healthLabel})` : ""}`
+                          : "INSUFFICIENT DATA"}
                       </span>
 
                     </div>
@@ -3039,21 +3162,21 @@ export default function Routes() {
                           rounded-full
 
                           ${
-                            route.healthScore >=
-                            70
-                              ? "bg-severity-minor"
-
-                              : route.healthScore >=
-                                50
-                                ? "bg-severity-moderate"
-
-                                : "bg-severity-severe"
+                            route.healthScore !== null && route.healthScore !== undefined
+                              ? (route.healthScore >= 75
+                                  ? "bg-severity-minor"
+                                  : route.healthScore >= 60
+                                    ? "bg-severity-moderate"
+                                    : "bg-severity-severe")
+                              : "bg-surface-3"
                           }
                         `}
 
                         style={{
                           width:
-                            `${route.healthScore}%`,
+                            route.healthScore !== null && route.healthScore !== undefined
+                              ? `${route.healthScore}%`
+                              : "0%",
                         }}
                       />
 
@@ -3065,49 +3188,70 @@ export default function Routes() {
                     className="
                       flex
                       items-center
-                      gap-2
+                      justify-between
                       mt-3
+                      gap-2
                       text-[10px]
                     "
                   >
 
-                    <span
-                      className="
-                        text-severity-minor
-                      "
-                    >
-                      Minor{" "}
-                      {
-                        route
-                          .severityBreakdown
-                          .minor
-                      }
-                    </span>
+                    <div className="flex items-center gap-2">
+
+                      <span
+                        className="
+                          text-severity-minor
+                        "
+                      >
+                        Minor{" "}
+                        {
+                          route
+                            .severityBreakdown
+                            .minor
+                        }
+                      </span>
+
+                      <span
+                        className="
+                          text-severity-moderate
+                        "
+                      >
+                        Moderate{" "}
+                        {
+                          route
+                            .severityBreakdown
+                            .moderate
+                        }
+                      </span>
+
+                      <span
+                        className="
+                          text-severity-severe
+                        "
+                      >
+                        Severe{" "}
+                        {
+                          route
+                            .severityBreakdown
+                            .severe
+                        }
+                      </span>
+
+                    </div>
 
                     <span
-                      className="
-                        text-severity-moderate
-                      "
+                      className={`
+                        font-mono
+                        font-bold
+                        px-1.5
+                        py-0.5
+                        rounded-full
+                        border
+                        ${confidenceBadgeColor(
+                          route.dataConfidence
+                        )}
+                      `}
                     >
-                      Moderate{" "}
-                      {
-                        route
-                          .severityBreakdown
-                          .moderate
-                      }
-                    </span>
-
-                    <span
-                      className="
-                        text-severity-severe
-                      "
-                    >
-                      Severe{" "}
-                      {
-                        route
-                          .severityBreakdown
-                          .severe
-                      }
+                      {route.dataConfidence}
                     </span>
 
                   </div>
@@ -3937,7 +4081,8 @@ export default function Routes() {
                       "Distance",
                       "Est. Time",
                       "Potholes",
-                      "Health Score",
+                      "Road Health",
+                      "Data Confidence",
                       "Severity Breakdown",
                       "Recommendation",
                     ].map(
@@ -4110,9 +4255,39 @@ export default function Routes() {
                           `}
                         >
 
-                          {
-                            route.healthScore
-                          }/100
+                          {route.healthScore !== null && route.healthScore !== undefined
+                            ? `${route.healthScore}/100 ${route.healthLabel ? `(${route.healthLabel})` : ""}`
+                            : "INSUFFICIENT DATA"}
+
+                        </td>
+
+                        {/* DATA CONFIDENCE */}
+
+                        <td
+                          className="
+                            px-4
+                            py-3
+                          "
+                        >
+
+                          <span
+                            className={`
+                              px-2
+                              py-0.5
+                              text-xs
+                              font-mono
+                              font-bold
+                              rounded-full
+                              border
+                              ${confidenceBadgeColor(
+                                route.dataConfidence
+                              )}
+                            `}
+                          >
+                            {
+                              route.dataConfidence
+                            }
+                          </span>
 
                         </td>
 

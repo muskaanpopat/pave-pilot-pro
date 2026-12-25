@@ -4239,22 +4239,43 @@
 
 
 from pathlib import Path
-import uuid
+import io
 import json
 import math
 import os
-from dotenv import load_dotenv
+import re
+import secrets
+import threading
+import time
+import uuid
+from collections import defaultdict, deque
 from datetime import datetime
+from dotenv import load_dotenv
 
 import requests
-import mysql.connector
-
 from flask import Flask, request, send_file, jsonify, session
 from flask_cors import CORS
-from PIL import Image
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from PIL import Image, UnidentifiedImageError
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
 
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
 from predict import predict_image
+from crack_detector import crack_detector
+from db_adapter import (
+    get_db_backend,
+    get_db_connection,
+    get_database_info,
+    initialize_schema_and_seed,
+    is_db_error,
+    is_integrity_error,
+    load_stored_image,
+    save_stored_image,
+    test_database_connection,
+)
 
 
 # ============================================================
@@ -4262,41 +4283,130 @@ from predict import predict_image
 # ============================================================
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
 
-# React/Vite frontend origins & Capacitor Android app origins.
-# Allow all origins dynamically with credentials support for mobile webviews and local dev.
+IS_PRODUCTION = (
+    os.getenv("FLASK_ENV", "").lower() == "production"
+    or os.getenv("RENDER", "").lower() == "true"
+    or bool(os.getenv("SPACE_ID"))
+    or bool(os.getenv("RAILWAY_ENVIRONMENT"))
+)
+
+# React/Vite frontend origins, production origins, & Capacitor Android app origins.
+_DEV_ORIGINS = [
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost",
+    "http://127.0.0.1",
+]
+
+_CAPACITOR_ORIGINS = [
+    "capacitor://localhost",
+    "capacitor://android",
+]
+
+_env_origins = [
+    o.strip().rstrip("/")
+    for o in os.getenv("CORS_ORIGINS", "").split(",")
+    if o.strip() and o.strip() != "*"
+]
+
+if IS_PRODUCTION:
+    # In production, restrict CORS strictly to explicitly configured trusted origins + native Capacitor.
+    ALLOWED_FRONTEND_ORIGINS = _env_origins + _CAPACITOR_ORIGINS
+else:
+    ALLOWED_FRONTEND_ORIGINS = _DEV_ORIGINS + _CAPACITOR_ORIGINS + _env_origins
+
 CORS(
     app,
     resources={
         r"/*": {
-            "origins": "*"
+            "origins": ALLOWED_FRONTEND_ORIGINS,
+            "supports_credentials": True,
         }
     },
-    supports_credentials=True
+    supports_credentials=True,
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-Requested-With",
+        "Accept",
+    ],
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 )
 
 # Flask session secret.
-# Change FLASK_SECRET_KEY in production.
-app.config["SECRET_KEY"] = os.getenv(
-    "FLASK_SECRET_KEY",
-    "infrascan-development-secret-key-change-me"
+_secret_key = os.getenv("FLASK_SECRET_KEY", "").strip()
+if not _secret_key:
+    _secret_key = secrets.token_hex(32) if IS_PRODUCTION else "infrascan-development-secret-key-change-me"
+app.config["SECRET_KEY"] = _secret_key
+
+_cookie_secure_env = os.getenv("SESSION_COOKIE_SECURE", "").strip().lower()
+_cookie_secure = (
+    _cookie_secure_env == "true"
+    if _cookie_secure_env in ("true", "false")
+    else IS_PRODUCTION
 )
 
-# Local development is HTTP, so Secure must remain False.
-# SameSite=Lax works for localhost:8080 -> 127.0.0.1:5000
-# while credentials: "include" is used by the React frontend.
 app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = False
+app.config["SESSION_COOKIE_SAMESITE"] = "None" if _cookie_secure else "Lax"
+app.config["SESSION_COOKIE_SECURE"] = _cookie_secure
 
+_token_serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"], salt="infrascan-auth")
+AUTH_TOKEN_MAX_AGE = 60 * 60 * 24 * 7  # 7 days
+
+
+def create_auth_token(user_id: int, email: str) -> str:
+    return _token_serializer.dumps({"user_id": int(user_id), "email": email})
+
+
+def get_authenticated_user_id():
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+        if token:
+            try:
+                payload = _token_serializer.loads(token, max_age=AUTH_TOKEN_MAX_AGE)
+                uid = payload.get("user_id")
+                if uid:
+                    return int(uid)
+            except (BadSignature, SignatureExpired, ValueError, TypeError):
+                pass
+    return session.get("user_id")
+
+
+_RATE_LIMIT_LOCK = threading.Lock()
+_RATE_LIMIT_BUCKETS: dict[str, deque] = defaultdict(deque)
+
+
+def is_rate_limited(bucket: str, limit: int, window_seconds: int) -> bool:
+    client_ip = (request.remote_addr or "unknown").strip()
+    key = f"{bucket}:{client_ip}"
+    now = time.monotonic()
+    with _RATE_LIMIT_LOCK:
+        dq = _RATE_LIMIT_BUCKETS[key]
+        while dq and now - dq[0] > window_seconds:
+            dq.popleft()
+        if len(dq) >= limit:
+            return True
+        dq.append(now)
+    return False
+
+
+@app.errorhandler(413)
+def handle_file_too_large(_error):
+    return jsonify({
+        "success": False,
+        "error": "Uploaded image is too large. Maximum allowed size is 20 MB."
+    }), 413
 
 
 # ============================================================
 # DIRECTORIES
 # ============================================================
-
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
 
 UPLOAD_DIR = BASE_DIR / "uploads"
 OUTPUT_DIR = BASE_DIR / "outputs"
@@ -4317,392 +4427,26 @@ for directory in (
 
 
 # ============================================================
-# MYSQL CONFIGURATION
+# DATABASE CONFIGURATION (PostgreSQL / MySQL / SQLite)
 # ============================================================
 
-MYSQL_HOST = os.getenv(
-    "MYSQL_HOST",
-    "localhost"
-)
+MYSQL_HOST = os.getenv("MYSQL_HOST", "localhost")
+MYSQL_PORT = int(os.getenv("MYSQL_PORT", "3306"))
+MYSQL_USER = os.getenv("MYSQL_USER", "root")
+MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "")
+MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "infrascan")
 
-MYSQL_PORT = int(
-    os.getenv(
-        "MYSQL_PORT",
-        "3306"
-    )
-)
-
-MYSQL_USER = os.getenv(
-    "MYSQL_USER",
-    "root"
-)
-
-MYSQL_PASSWORD = os.getenv(
-    "MYSQL_PASSWORD",
-    ""
-)
-
-MYSQL_DATABASE = os.getenv(
-    "MYSQL_DATABASE",
-    "infrascan"
-)
-
-
-# ============================================================
-# MYSQL CONNECTION
-# ============================================================
-
-def get_db_connection():
-    return mysql.connector.connect(
-        host=MYSQL_HOST,
-        port=MYSQL_PORT,
-        user=MYSQL_USER,
-        password=MYSQL_PASSWORD,
-        database=MYSQL_DATABASE,
-        autocommit=False
-    )
-
-
-def test_database_connection():
-    connection = None
-    cursor = None
-
-    try:
-        connection = get_db_connection()
-        cursor = connection.cursor()
-        cursor.execute("SELECT 1")
-        cursor.fetchone()
-        return True
-
-    except Exception as error:
-        print(
-            "MYSQL CONNECTION ERROR:",
-            str(error)
-        )
-        return False
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-
-        if connection is not None:
-            connection.close()
-
-
-# ============================================================
-# DATABASE INITIALIZATION
-# ============================================================
-#
-# This creates ONLY the signup/login table automatically.
-#
-# Existing potholes and detections tables are NOT replaced.
-#
-# users:
-#   id
-#   name
-#   email
-#   password_hash
-#   created_at
-#
-# ============================================================
 
 def initialize_database():
-    connection = None
-    cursor = None
-
-    try:
-        connection = get_db_connection()
-        cursor = connection.cursor()
-
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-                name VARCHAR(100) NOT NULL,
-                email VARCHAR(255) NOT NULL,
-                password_hash VARCHAR(255) NOT NULL,
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (id),
-                UNIQUE KEY uq_users_email (email)
-            )
-            """
-        )
-
-        # --------------------------------------------------------
-        # Compatibility migration:
-        # Older versions of the project used display_name.
-        # The canonical column is now name.
-        # --------------------------------------------------------
-        cursor.execute("SHOW COLUMNS FROM users")
-        columns = {row[0] for row in cursor.fetchall()}
-
-        if "id" not in columns and "user_id" in columns:
-            cursor.execute(
-                """
-                ALTER TABLE users
-                CHANGE COLUMN user_id id INT NOT NULL AUTO_INCREMENT
-                """
-            )
-            print("Migrated users.user_id -> users.id.")
-
-        if "password_hash" not in columns and "password" in columns:
-            cursor.execute(
-                """
-                ALTER TABLE users
-                CHANGE COLUMN password password_hash VARCHAR(255) NOT NULL
-                """
-            )
-            print("Migrated users.password -> users.password_hash.")
-
-        if "name" not in columns and "display_name" in columns:
-            cursor.execute(
-                """
-                ALTER TABLE users
-                CHANGE COLUMN display_name name VARCHAR(100) NOT NULL
-                """
-            )
-            print("Migrated users.display_name -> users.name.")
-
-        elif "name" in columns and "display_name" in columns:
-            cursor.execute(
-                """
-                UPDATE users
-                SET name = display_name
-                WHERE (name IS NULL OR name = '')
-                  AND display_name IS NOT NULL
-                """
-            )
-
-        # Ensure email uniqueness exists even when using an older table.
-        # Ignore the error if the unique key already exists.
-        try:
-            cursor.execute(
-                """
-                ALTER TABLE users
-                ADD UNIQUE KEY uq_users_email (email)
-                """
-            )
-        except mysql.connector.Error as error:
-            # MySQL error 1061 = duplicate key name.
-            if getattr(error, "errno", None) != 1061:
-                raise
-
-        # --------------------------------------------------------
-        # Ensure potholes table exists
-        # --------------------------------------------------------
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS potholes (
-                id INT NOT NULL AUTO_INCREMENT,
-                external_id VARCHAR(100) NOT NULL,
-                latitude DECIMAL(10,8) NOT NULL,
-                longitude DECIMAL(11,8) NOT NULL,
-                accuracy DECIMAL(8,2) NULL,
-                timestamp VARCHAR(100) NULL,
-                severity VARCHAR(20) DEFAULT 'minor',
-                confidence DECIMAL(5,4) DEFAULT 0.0000,
-                reported VARCHAR(50) NULL,
-                depth VARCHAR(100) NULL,
-                street VARCHAR(255) NULL,
-                source VARCHAR(255) NULL,
-                image_url VARCHAR(500) NULL,
-                detections_count INT DEFAULT 0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (id),
-                UNIQUE KEY uq_potholes_external_id (external_id)
-            )
-            """
-        )
-
-        cursor.execute("SHOW COLUMNS FROM potholes")
-        pothole_cols = {row[0] for row in cursor.fetchall()}
-
-        if "accuracy" not in pothole_cols:
-            cursor.execute("ALTER TABLE potholes ADD COLUMN accuracy DECIMAL(8,2) NULL DEFAULT NULL AFTER longitude")
-
-        if "timestamp" not in pothole_cols:
-            cursor.execute("ALTER TABLE potholes ADD COLUMN timestamp VARCHAR(100) NULL DEFAULT NULL AFTER accuracy")
-
-        # --------------------------------------------------------
-        # Ensure detections table exists & has required columns
-        # --------------------------------------------------------
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS detections (
-                id INT NOT NULL AUTO_INCREMENT,
-                pothole_id INT NULL,
-                image_id INT NULL,
-                object_type VARCHAR(100) DEFAULT 'pothole',
-                confidence DECIMAL(5,4) DEFAULT 0.0000,
-                confidence_score DECIMAL(5,4) DEFAULT 0.0000,
-                severity VARCHAR(50) DEFAULT 'minor',
-                area_ratio DECIMAL(7,6) DEFAULT 0.000000,
-                bounding_box_x INT NULL,
-                bounding_box_y INT NULL,
-                bounding_box_width INT NULL,
-                bounding_box_height INT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (id),
-                KEY idx_detections_pothole_id (pothole_id)
-            )
-            """
-        )
-
-        cursor.execute("SHOW COLUMNS FROM detections")
-        det_cols = {row[0] for row in cursor.fetchall()}
-
-        if "id" not in det_cols and "detection_id" in det_cols:
-            cursor.execute("ALTER TABLE detections CHANGE COLUMN detection_id id INT NOT NULL AUTO_INCREMENT")
-
-        if "pothole_id" not in det_cols:
-            cursor.execute("ALTER TABLE detections ADD COLUMN pothole_id INT NULL AFTER id")
-
-        if "confidence" not in det_cols:
-            cursor.execute("ALTER TABLE detections ADD COLUMN confidence DECIMAL(5,4) NULL DEFAULT 0.0000")
-
-        if "severity" not in det_cols:
-            cursor.execute("ALTER TABLE detections ADD COLUMN severity VARCHAR(50) NULL DEFAULT 'minor'")
-
-        if "area_ratio" not in det_cols:
-            cursor.execute("ALTER TABLE detections ADD COLUMN area_ratio DECIMAL(7,6) NULL DEFAULT 0.000000")
-
-        if "created_at" not in det_cols:
-            if "detected_at" in det_cols:
-                cursor.execute("ALTER TABLE detections CHANGE COLUMN detected_at created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP")
-            else:
-                cursor.execute("ALTER TABLE detections ADD COLUMN created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP")
-
-        try:
-            cursor.execute("ALTER TABLE detections ADD CONSTRAINT fk_detections_pothole_id FOREIGN KEY (pothole_id) REFERENCES potholes(id) ON DELETE CASCADE")
-        except mysql.connector.Error as fk_err:
-            if getattr(fk_err, "errno", None) not in (1061, 1826):
-                pass
-
-        connection.commit()
-
-        load_csv_potholes_into_mysql()
-
-        print("MySQL database tables and columns are ready.")
-
-    except Exception as error:
-        if connection is not None:
-            connection.rollback()
-
-        print(
-            "DATABASE INITIALIZATION ERROR:",
-            str(error)
-        )
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-
-        if connection is not None:
-            connection.close()
+    initialize_schema_and_seed(BASE_DIR)
 
 
-def load_csv_potholes_into_mysql():
-    csv_file = BASE_DIR / "data" / "PotholeAI_2026-08-24_1746.csv"
-    if not csv_file.exists():
-        csv_file = BASE_DIR / "PotholeAI_2026-08-24_1746.csv"
-
-    if not csv_file.exists():
-        return
-
-    connection = None
-    cursor = None
-    try:
-        import csv
-        connection = get_db_connection()
-        cursor = connection.cursor(dictionary=True)
-
-        cursor.execute("SHOW COLUMNS FROM potholes")
-        p_cols = {row["Field"] for row in cursor.fetchall()}
-        if "date" not in p_cols:
-            cursor.execute("ALTER TABLE potholes ADD COLUMN date VARCHAR(50) NULL")
-        if "time" not in p_cols:
-            cursor.execute("ALTER TABLE potholes ADD COLUMN time VARCHAR(50) NULL")
-
-        with open(csv_file, mode="r", encoding="utf-8") as f:
-            reader = list(csv.DictReader(f))
-
-        for idx, row in enumerate(reader):
-            ext_id = f"PTH-CSV-{idx+1:03d}"
-            try:
-                lat = float(row.get("Latitude", 0))
-                lng = float(row.get("Longitude", 0))
-            except (ValueError, TypeError):
-                continue
-
-            conf_str = str(row.get("Confidence", "100%")).strip()
-            try:
-                conf_val = float(conf_str.replace("%", "")) / 100.0
-            except ValueError:
-                conf_val = 1.0
-
-            if conf_val >= 0.90:
-                sev = "severe"
-            elif conf_val >= 0.75:
-                sev = "moderate"
-            else:
-                sev = "minor"
-
-            street = str(row.get("Address", "Mumbai Maharashtra")).strip()
-            source = str(row.get("Source", "AI Detected")).strip()
-            date_val = str(row.get("Date", "")).strip()
-            time_val = str(row.get("Time", "")).strip()
-
-            cursor.execute(
-                """
-                INSERT INTO potholes
-                (
-                    external_id,
-                    latitude,
-                    longitude,
-                    severity,
-                    confidence,
-                    reported,
-                    depth,
-                    street,
-                    source,
-                    date,
-                    time,
-                    detections_count
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)
-                ON DUPLICATE KEY UPDATE
-                    latitude = VALUES(latitude),
-                    longitude = VALUES(longitude),
-                    street = VALUES(street),
-                    confidence = VALUES(confidence),
-                    source = VALUES(source),
-                    date = VALUES(date),
-                    time = VALUES(time)
-                """,
-                (
-                    ext_id,
-                    lat,
-                    lng,
-                    sev,
-                    conf_val,
-                    "AI System",
-                    "Not available",
-                    street,
-                    source,
-                    date_val,
-                    time_val,
-                )
-            )
-
-        connection.commit()
-        print(f"Loaded {len(reader)} CSV potholes into MySQL database.")
-    except Exception as err:
-        print("ERROR LOADING CSV POTHOLES INTO MYSQL:", str(err))
-    finally:
-        if cursor is not None:
-            cursor.close()
-        if connection is not None:
-            connection.close()
+def format_timestamp(value):
+    if value is None:
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
 
 
 def user_to_json(row):
@@ -4719,11 +4463,7 @@ def user_to_json(row):
         # Compatibility field for older React code.
         "display_name": name,
         "email": row.get("email"),
-        "created_at": (
-            created_at.isoformat()
-            if created_at is not None
-            else None
-        )
+        "created_at": format_timestamp(created_at),
     }
 
 
@@ -4740,6 +4480,12 @@ def user_to_json(row):
     methods=["POST"]
 )
 def signup():
+    if is_rate_limited("signup", limit=10, window_seconds=60):
+        return jsonify({
+            "success": False,
+            "message": "Too many signup attempts. Please wait a minute and try again."
+        }), 429
+
     connection = None
     cursor = None
 
@@ -4885,45 +4631,28 @@ def signup():
         return jsonify({
             "success": True,
             "message": "Account created successfully.",
+            "token": create_auth_token(user_id, email),
             "user": user_to_json(created_user)
         }), 201
-
-    except mysql.connector.IntegrityError as error:
-        if connection is not None:
-            connection.rollback()
-
-        print(
-            "SIGNUP INTEGRITY ERROR:",
-            str(error)
-        )
-
-        return jsonify({
-            "success": False,
-            "message": "An account with this email already exists."
-        }), 409
-
-    except mysql.connector.Error as error:
-        if connection is not None:
-            connection.rollback()
-
-        print(
-            "SIGNUP DATABASE ERROR:",
-            str(error)
-        )
-
-        return jsonify({
-            "success": False,
-            "message": (
-                "Database connection error. "
-                "Please make sure MySQL is running and the "
-                "INFRASCAN database credentials are correct."
-            ),
-            "details": str(error)
-        }), 503
 
     except Exception as error:
         if connection is not None:
             connection.rollback()
+
+        if is_integrity_error(error):
+            print("SIGNUP INTEGRITY ERROR:", str(error))
+            return jsonify({
+                "success": False,
+                "message": "An account with this email already exists."
+            }), 409
+
+        if is_db_error(error):
+            print("SIGNUP DATABASE ERROR:", str(error))
+            return jsonify({
+                "success": False,
+                "message": "Database connection error. Please try again shortly.",
+                "details": str(error)
+            }), 503
 
         print(
             "SIGNUP ERROR:",
@@ -4961,6 +4690,12 @@ def signup():
     methods=["POST"]
 )
 def login():
+    if is_rate_limited("login", limit=15, window_seconds=60):
+        return jsonify({
+            "success": False,
+            "message": "Too many login attempts. Please wait a minute and try again."
+        }), 429
+
     connection = None
     cursor = None
 
@@ -5036,26 +4771,19 @@ def login():
         return jsonify({
             "success": True,
             "message": "Login successful.",
+            "token": create_auth_token(user["id"], user["email"]),
             "user": user_to_json(user)
         })
 
-    except mysql.connector.Error as error:
-        print(
-            "LOGIN DATABASE ERROR:",
-            str(error)
-        )
-
-        return jsonify({
-            "success": False,
-            "message": (
-                "Database connection error. "
-                "Please make sure MySQL is running and the "
-                "INFRASCAN database credentials are correct."
-            ),
-            "details": str(error)
-        }), 503
-
     except Exception as error:
+        if is_db_error(error):
+            print("LOGIN DATABASE ERROR:", str(error))
+            return jsonify({
+                "success": False,
+                "message": "Database connection error. Please try again shortly.",
+                "details": str(error)
+            }), 503
+
         print(
             "LOGIN ERROR:",
             str(error)
@@ -5084,9 +4812,7 @@ def login():
     methods=["GET"]
 )
 def current_user():
-    user_id = session.get(
-        "user_id"
-    )
+    user_id = get_authenticated_user_id()
 
     if not user_id:
         return jsonify({
@@ -5578,11 +5304,7 @@ def mysql_row_to_pothole(
         "time": row.get("time", ""),
         "image_url": row.get("image_url"),
         "detections_count": row.get("detections_count", 1),
-        "created_at": (
-            created_at.isoformat()
-            if created_at is not None
-            else None
-        )
+        "created_at": format_timestamp(created_at),
     }
 
 
@@ -5668,10 +5390,14 @@ def create_file_url(
     route,
     filename
 ):
-    try:
-        base_url = request.host_url.rstrip("/")
-    except Exception:
-        base_url = "http://127.0.0.1:5000"
+    public_base = os.getenv("PUBLIC_BACKEND_URL", "").strip().rstrip("/")
+    if public_base:
+        base_url = public_base
+    else:
+        try:
+            base_url = request.host_url.rstrip("/")
+        except Exception:
+            base_url = f"http://127.0.0.1:{os.getenv('PORT', '5000')}"
 
     return (
         f"{base_url}"
@@ -6291,58 +6017,87 @@ def normalize_value(
     )
 
 
+def calculate_road_health_and_confidence(
+    distance_km,
+    pothole_analysis
+):
+    import math
+
+    count = pothole_analysis.get("count", 0)
+    minor = pothole_analysis.get("minor", 0)
+    moderate = pothole_analysis.get("moderate", 0)
+    severe = pothole_analysis.get("severe", 0)
+
+    if distance_km is None or distance_km <= 0:
+        return {
+            "health_score": None,
+            "road_health": "Insufficient Data",
+            "road_health_label": "INSUFFICIENT DATA",
+            "data_confidence": "INSUFFICIENT DATA",
+            "pothole_density": 0.0,
+            "severity_weighted_potholes": 0
+        }
+
+    pothole_density = round(float(count) / float(distance_km), 2)
+    weighted_potholes = (minor * 1) + (moderate * 2) + (severe * 3)
+
+    # KNOWN POTHOLES != ALL POTHOLES. 0 known potholes != 100/100 healthy road!
+    if count == 0:
+        return {
+            "health_score": None,
+            "road_health": "Insufficient Data",
+            "road_health_label": "INSUFFICIENT DATA",
+            "data_confidence": "LOW",
+            "pothole_density": 0.0,
+            "severity_weighted_potholes": 0
+        }
+
+    # 1. Normalized Pothole Density Penalty (0 - 100)
+    density_penalty = 100.0 * (1.0 - math.exp(-pothole_density / 3.5))
+
+    # 2. Normalized Severity Penalty (0 - 100) based on average severity (1.0 to 3.0)
+    avg_severity = float(weighted_potholes) / float(count)
+    severity_penalty = 100.0 * max(0.0, min(1.0, (avg_severity - 1.0) / 2.0))
+
+    # 3. Weighted combined penalty and score
+    combined_penalty = (density_penalty * 0.60) + (severity_penalty * 0.40)
+    health_score = max(0, min(100, int(round(100.0 - combined_penalty))))
+
+    if health_score >= 60:
+        road_health_label = "GOOD"
+    elif health_score >= 40:
+        road_health_label = "FAIR"
+    else:
+        road_health_label = "POOR"
+
+    if count >= 5:
+        data_confidence = "HIGH"
+    elif count >= 2:
+        data_confidence = "MEDIUM"
+    else:
+        data_confidence = "LOW"
+
+    return {
+        "health_score": health_score,
+        "road_health": f"{health_score} / 100",
+        "road_health_label": road_health_label,
+        "data_confidence": data_confidence,
+        "pothole_density": pothole_density,
+        "severity_weighted_potholes": weighted_potholes
+    }
+
+
 def calculate_health_score(
     distance_km,
     duration_minutes,
     pothole_risk,
     maximum_risk
 ):
-    if maximum_risk <= 0:
-        risk_component = 0.0
-
-    else:
-        risk_component = (
-            pothole_risk
-            /
-            maximum_risk
-        )
-
-    risk_component = max(
-        0.0,
-        min(
-            risk_component,
-            1.0
-        )
+    eval_res = calculate_road_health_and_confidence(
+        distance_km,
+        {"count": int(round(pothole_risk)), "minor": int(round(pothole_risk)), "moderate": 0, "severe": 0}
     )
-
-    health_score = (
-        100
-        -
-        (
-            risk_component
-            *
-            100
-        )
-    )
-
-    if distance_km > 20:
-        health_score -= 5
-
-    elif distance_km > 15:
-        health_score -= 3
-
-    elif distance_km > 10:
-        health_score -= 1
-
-    return max(
-        0,
-        min(
-            round(
-                health_score
-            ),
-            100
-        )
-    )
+    return eval_res["health_score"] if eval_res["health_score"] is not None else 100
 
 
 # ============================================================
@@ -6506,7 +6261,8 @@ ROUTE_COLORS = [
 
 
 def build_route_description(
-    route
+    route,
+    all_routes=None
 ):
     analysis = route[
         "pothole_analysis"
@@ -6528,19 +6284,36 @@ def build_route_description(
         "minor"
     ]
 
+    dist_km = route.get("distance_km", 0.0)
+
     if pothole_count == 0:
         return (
             "No known potholes detected "
             "within the route safety corridor. "
-            "This route has the lowest known "
-            "pothole risk."
+            "Road Health and Data Confidence reflect limited mapped data."
         )
+
+    if all_routes and len(all_routes) > 1:
+        min_dist = min([r.get("distance_km", 0.0) for r in all_routes])
+        min_potholes = min([r["pothole_analysis"]["count"] for r in all_routes])
+
+        is_shortest = (dist_km <= min_dist + 0.05)
+        is_lowest_potholes = (pothole_count <= min_potholes)
+
+        if route.get("status") == "recommended":
+            if is_shortest and is_lowest_potholes:
+                return "Best overall route with shortest distance and lowest known pothole exposure."
+            elif is_shortest:
+                return "Shorter route with slightly higher known pothole exposure."
+            elif is_lowest_potholes:
+                return "Longer route with fewer known potholes."
+            else:
+                return "Best balance of distance and known pothole exposure."
 
     if severe > 0:
         return (
             f"{pothole_count} pothole(s) detected "
-            f"near the route, including "
-            f"{severe} severe pothole(s). "
+            f"near the route ({severe} severe). "
             "Vehicle damage risk is elevated."
         )
 
@@ -6555,8 +6328,7 @@ def build_route_description(
 
     return (
         f"{pothole_count} minor pothole(s) "
-        "detected near the route. "
-        "Overall pothole risk is relatively low."
+        "detected near the route."
     )
 
 
@@ -6566,219 +6338,68 @@ def create_route_options(
     if not converted_routes:
         return []
 
-    maximum_risk = max(
-        [
-            route[
-                "pothole_analysis"
-            ][
-                "risk_score"
-            ]
-            for route in converted_routes
-        ]
-        or
-        [0]
-    )
-
     for route in converted_routes:
-        route["health_score"] = (
-            calculate_health_score(
-                route["distance_km"],
-                route["duration_minutes"],
-                route["pothole_analysis"]["risk_score"],
-                maximum_risk
-            )
+        health_eval = calculate_road_health_and_confidence(
+            route["distance_km"],
+            route["pothole_analysis"]
         )
-
-    fastest_index = min(
-        range(
-            len(converted_routes)
-        ),
-        key=lambda index:
-            converted_routes[index][
-                "duration_minutes"
-            ]
-    )
-
-    risks = [
-        route[
-            "pothole_analysis"
-        ][
-            "risk_score"
-        ]
-        for route in converted_routes
-    ]
-
-    durations = [
-        route[
-            "duration_minutes"
-        ]
-        for route in converted_routes
-    ]
+        route["health_eval"] = health_eval
+        route["health_score"] = health_eval["health_score"]
 
     distances = [
-        route[
-            "distance_km"
-        ]
+        route["distance_km"]
         for route in converted_routes
     ]
 
-    min_risk = min(risks)
-    max_risk = max(risks)
-
-    min_duration = min(durations)
-    max_duration = max(durations)
-
-    min_distance = min(distances)
-    max_distance = max(distances)
+    min_distance = min(distances) if distances else 1.0
 
     for route in converted_routes:
-        normalized_risk = normalize_value(
-            route[
-                "pothole_analysis"
-            ][
-                "risk_score"
-            ],
-            min_risk,
-            max_risk
-        )
+        dist_km = route["distance_km"]
+        analysis = route["pothole_analysis"]
+        count = analysis["count"]
+        severe = analysis["severe"]
+        moderate = analysis["moderate"]
+        minor = analysis["minor"]
 
-        normalized_time = normalize_value(
-            route[
-                "duration_minutes"
-            ],
-            min_duration,
-            max_duration
-        )
+        density = (count / dist_km) if dist_km > 0 else 0.0
+        pothole_density_risk = 1.0 - math.exp(-density / 3.5)
 
-        normalized_distance = normalize_value(
-            route[
-                "distance_km"
-            ],
-            min_distance,
-            max_distance
-        )
+        if count > 0:
+            weighted_potholes = minor * 1.0 + moderate * 2.0 + severe * 3.0
+            avg_severity = weighted_potholes / count
+            severity_risk = max(0.0, min(1.0, (avg_severity - 1.0) / 2.0))
+        else:
+            severity_risk = 0.0
 
-        route["routing_score"] = (
-            normalized_risk * 0.55
-            +
-            normalized_time * 0.25
-            +
-            normalized_distance * 0.20
-        )
+        pothole_risk = (pothole_density_risk * 0.60) + (severity_risk * 0.40)
+
+        if min_distance > 0:
+            distance_cost = (dist_km - min_distance) / min_distance
+        else:
+            distance_cost = 0.0
+
+        optimization_score = (distance_cost * 0.60) + (pothole_risk * 0.40)
+        route["routing_score"] = round(optimization_score, 4)
 
     recommended_index = min(
-        range(
-            len(converted_routes)
-        ),
-        key=lambda index:
-            converted_routes[index][
-                "routing_score"
-            ]
+        range(len(converted_routes)),
+        key=lambda index: converted_routes[index]["routing_score"]
+    )
+    fastest_index = min(
+        range(len(converted_routes)),
+        key=lambda index: converted_routes[index]["duration_minutes"]
     )
 
-    safest_index = max(
-        range(
-            len(converted_routes)
-        ),
-        key=lambda index:
-            converted_routes[index][
-                "health_score"
-            ]
-    )
-
-    route_options = []
-
-    for index, route in enumerate(
-        converted_routes
-    ):
+    for index, route in enumerate(converted_routes):
         if index == recommended_index:
-            status = "recommended"
-            name = "Safest Route"
-
+            route["status"] = "recommended"
+            route["name"] = "Recommended Route"
         elif index == fastest_index:
-            status = "alternate"
-            name = "Fastest Route"
-
+            route["status"] = "alternate"
+            route["name"] = "Fastest Route"
         else:
-            status = "avoid"
-            name = "Avoid — High Risk"
-
-        pothole_analysis = route[
-            "pothole_analysis"
-        ]
-
-        route_options.append({
-            "id":
-                f"R{index + 1}",
-
-            "name":
-                name,
-
-            "distance":
-                f"{route['distance_km']:.1f} km",
-
-            "time":
-                f"{route['duration_minutes']} min",
-
-            "potholes":
-                pothole_analysis["count"],
-
-            "healthScore":
-                route["health_score"],
-
-            "status":
-                status,
-
-            "path":
-                route["path"],
-
-            "color":
-                ROUTE_COLORS[
-                    index
-                    %
-                    len(ROUTE_COLORS)
-                ],
-
-            "description":
-                build_route_description(
-                    route
-                ),
-
-            "severityBreakdown": {
-                "minor":
-                    pothole_analysis[
-                        "minor"
-                    ],
-
-                "moderate":
-                    pothole_analysis[
-                        "moderate"
-                    ],
-
-                "severe":
-                    pothole_analysis[
-                        "severe"
-                    ]
-            },
-
-            "riskScore":
-                pothole_analysis[
-                    "risk_score"
-                ],
-
-            "routingScore":
-                round(
-                    route[
-                        "routing_score"
-                    ],
-                    4
-                ),
-
-            "potholeDetails":
-                pothole_analysis[
-                    "potholes"
-                ]
-        })
+            route["status"] = "avoid"
+            route["name"] = "Avoid — High Risk"
 
     status_order = {
         "recommended": 0,
@@ -6786,13 +6407,42 @@ def create_route_options(
         "avoid": 2
     }
 
-    route_options.sort(
-        key=lambda route:
-            status_order.get(
-                route["status"],
-                99
-            )
+    sorted_converted = sorted(
+        converted_routes,
+        key=lambda r: (status_order.get(r["status"], 99), r["routing_score"])
     )
+
+    route_options = []
+
+    for index, route in enumerate(sorted_converted):
+        pothole_analysis = route["pothole_analysis"]
+        health_eval = route["health_eval"]
+
+        route_options.append({
+            "id": f"R{index + 1}",
+            "name": route["name"],
+            "distance": f"{route['distance_km']:.1f} km",
+            "distance_km": route['distance_km'],
+            "time": f"{route['duration_minutes']} min",
+            "potholes": pothole_analysis["count"],
+            "healthScore": health_eval["health_score"],
+            "roadHealth": health_eval["road_health"],
+            "healthLabel": health_eval["road_health_label"],
+            "dataConfidence": health_eval["data_confidence"],
+            "potholeDensity": health_eval["pothole_density"],
+            "status": route["status"],
+            "path": route["path"],
+            "color": ROUTE_COLORS[index % len(ROUTE_COLORS)],
+            "description": build_route_description(route, sorted_converted),
+            "severityBreakdown": {
+                "minor": pothole_analysis["minor"],
+                "moderate": pothole_analysis["moderate"],
+                "severe": pothole_analysis["severe"]
+            },
+            "riskScore": pothole_analysis["risk_score"],
+            "routingScore": route["routing_score"],
+            "potholeDetails": pothole_analysis["potholes"]
+        })
 
     return route_options
 
@@ -7157,53 +6807,40 @@ def suggest_routes():
     methods=["GET"]
 )
 def home():
-    database_status = (
-        test_database_connection()
-    )
+    database_status = test_database_connection()
+    db_info = get_database_info()
 
     return jsonify({
-        "success":
-            database_status,
-
-        "status":
-            (
-                "success"
-                if database_status
-                else
-                "database_error"
-            ),
-
-        "message":
-            "INFRASCAN YOLO backend is running.",
-
+        "success": database_status,
+        "status": "success" if database_status else "database_error",
+        "message": "INFRASCAN YOLO backend is running.",
+        "model_loaded": True,
         "database": {
-            "host":
-                MYSQL_HOST,
-
-            "database":
-                MYSQL_DATABASE,
-
-            "connected":
-                database_status
+            "backend": db_info.get("backend"),
+            "host": db_info.get("host"),
+            "database": db_info.get("database"),
+            "connected": database_status,
         },
-
         "services": {
-            "authentication":
-                "MySQL users table",
-
-            "routing":
-                "OSRM",
-
-            "geocoding":
-                "Nominatim",
-
-            "pothole_database":
-                "MySQL",
-
-            "pothole_dataset":
-                GLOBAL_POTHOLES_FILE.name
-        }
+            "authentication": f"{db_info.get('backend')} users table",
+            "routing": "OSRM",
+            "geocoding": "Nominatim",
+            "pothole_database": db_info.get("backend"),
+            "pothole_dataset": GLOBAL_POTHOLES_FILE.name,
+        },
     })
+
+
+@app.route("/health", methods=["GET"])
+def health_check():
+    database_status = test_database_connection()
+    db_info = get_database_info()
+    return jsonify({
+        "status": "ok" if database_status else "degraded",
+        "model_loaded": True,
+        "database_connected": database_status,
+        "database_backend": db_info.get("backend"),
+    }), 200 if database_status else 503
 
 
 # ============================================================
@@ -7226,6 +6863,12 @@ def detect():
                 "success": True
             }), 200
 
+        if is_rate_limited("detect", limit=25, window_seconds=60):
+            return jsonify({
+                "success": False,
+                "error": "Rate limit exceeded. Please wait a moment before scanning again."
+            }), 429
+
         if "image" not in request.files:
             return jsonify({
                 "success": False,
@@ -7240,6 +6883,14 @@ def detect():
             return jsonify({
                 "success": False,
                 "error": "No image selected."
+            }), 400
+
+        allowed_extensions = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+        ext = Path(file.filename).suffix.lower()
+        if ext and ext not in allowed_extensions:
+            return jsonify({
+                "success": False,
+                "error": "Unsupported file format. Please upload a JPG, PNG, or WebP image."
             }), 400
 
         file_id = str(
@@ -7282,6 +6933,19 @@ def detect():
             )
         )
 
+        try:
+            with Image.open(input_path) as check_img:
+                check_img.verify()
+        except (UnidentifiedImageError, Exception):
+            try:
+                input_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return jsonify({
+                "success": False,
+                "error": "Invalid or corrupted image file. Please upload a valid JPG, PNG, or WebP road photo."
+            }), 400
+
         prepare_image_for_inference(
             input_path,
             inference_path
@@ -7291,6 +6955,28 @@ def detect():
             inference_path,
             output_path
         )
+
+        try:
+            crack_result = crack_detector.predict_cracks(
+                inference_path
+            )
+        except Exception as c_err:
+            print(f"[DETECT LOG] Crack detection warning: {c_err}", flush=True)
+            crack_result = {
+                "available": False,
+                "status": "model_requires_training",
+                "message": (
+                    "Crack detection architecture is prepared. A separate model file "
+                    "(road_damage_model.pt) trained on the RDD2022 dataset is required "
+                    "to activate live crack detection."
+                ),
+                "target_classes": [
+                    "Longitudinal Crack",
+                    "Transverse Crack",
+                    "Alligator Crack"
+                ],
+                "detections": []
+            }
 
         original_image_url = (
             create_file_url(
@@ -7340,11 +7026,19 @@ def detect():
                     "none"
                 ),
 
+            "inference_time_ms":
+                prediction.get(
+                    "inference_time_ms"
+                ),
+
             "detections":
                 prediction.get(
                     "detections",
                     []
-                )
+                ),
+
+            "crack_detection":
+                crack_result
         })
 
     except Exception as error:
@@ -7392,6 +7086,9 @@ def result_image(
             }), 400
 
         if not file_path.exists():
+            stored_bytes, stored_mime = load_stored_image(filename)
+            if stored_bytes is not None:
+                return send_file(io.BytesIO(stored_bytes), mimetype=stored_mime)
             return jsonify({
                 "success": False,
                 "error":
@@ -7444,6 +7141,9 @@ def uploaded_image(
             }), 400
 
         if not file_path.exists():
+            stored_bytes, stored_mime = load_stored_image(filename)
+            if stored_bytes is not None:
+                return send_file(io.BytesIO(stored_bytes), mimetype=stored_mime)
             return jsonify({
                 "success": False,
                 "error":
@@ -7476,6 +7176,18 @@ def add_pothole():
         return jsonify({
             "success": True
         }), 200
+
+    if not get_authenticated_user_id():
+        return jsonify({
+            "success": False,
+            "message": "Authentication required to report potholes."
+        }), 401
+
+    if is_rate_limited("add_pothole", limit=30, window_seconds=60):
+        return jsonify({
+            "success": False,
+            "message": "Too many requests. Please wait a moment."
+        }), 429
 
     connection = None
     cursor = None
@@ -7705,8 +7417,9 @@ def add_pothole():
         )
 
         # ----------------------------------------------------
-        # DUPLICATE CHECK
+        # PROXIMITY DUPLICATE CHECK (20 Meters Threshold)
         # ----------------------------------------------------
+        DUPLICATE_THRESHOLD_METERS = 20.0
 
         cursor.execute(
             """
@@ -7726,10 +7439,9 @@ def add_pothole():
                 created_at
             FROM potholes
             WHERE
-                ABS(latitude - %s) < 0.00001
+                ABS(latitude - %s) < 0.0005
                 AND
-                ABS(longitude - %s) < 0.00001
-            LIMIT 20
+                ABS(longitude - %s) < 0.0005
             """,
             (
                 latitude,
@@ -7739,42 +7451,93 @@ def add_pothole():
 
         existing_rows = cursor.fetchall()
 
+        closest_pothole = None
+        min_dist = float("inf")
+
         for existing in existing_rows:
-            same_image = (
-                image_url
-                and
-                existing.get(
-                    "image_url"
+            dist = haversine_distance(
+                latitude,
+                longitude,
+                float(existing["latitude"]),
+                float(existing["longitude"])
+            )
+            if dist <= DUPLICATE_THRESHOLD_METERS and dist < min_dist:
+                min_dist = dist
+                closest_pothole = existing
+
+        if closest_pothole is not None:
+            # SAME PHYSICAL POTHOLE -> ADD OBSERVATION TO EXISTING POTHOLE
+            pothole_database_id = closest_pothole["id"]
+            current_count = closest_pothole.get("detections_count") or 1
+            new_count = current_count + 1
+
+            cursor.execute(
+                """
+                UPDATE potholes
+                SET detections_count = %s,
+                    created_at = CURRENT_TIMESTAMP
+                WHERE id = %s
+                """,
+                (
+                    new_count,
+                    pothole_database_id
                 )
-                ==
-                image_url
             )
 
-            if image_url:
-                is_duplicate = same_image
-            else:
-                is_duplicate = True
-
-            if is_duplicate:
-                connection.rollback()
-
-                existing_pothole = (
-                    mysql_row_to_pothole(
-                        existing
-                    )
+            cursor.execute(
+                """
+                INSERT INTO detections
+                (
+                    pothole_id,
+                    confidence,
+                    severity,
+                    area_ratio,
+                    object_type,
+                    source
                 )
+                VALUES
+                (
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    'pothole',
+                    %s
+                )
+                """,
+                (
+                    pothole_database_id,
+                    round(confidence, 4),
+                    severity,
+                    round(area_ratio, 6),
+                    source
+                )
+            )
 
-                return jsonify({
-                    "success": True,
-                    "duplicate": True,
-                    "message":
-                        "Pothole already exists on the map.",
-                    "pothole":
-                        existing_pothole
-                })
+            connection.commit()
+
+            if image_filename:
+                save_stored_image(image_filename, UPLOAD_DIR / Path(image_filename).name)
+                result_name = f"{Path(image_filename).stem}_result.jpg"
+                save_stored_image(result_name, OUTPUT_DIR / result_name)
+
+            closest_pothole["detections_count"] = new_count
+            updated_pothole = mysql_row_to_pothole(closest_pothole)
+            if updated_pothole is not None:
+                updated_pothole["result_image_url"] = result_image_url
+                updated_pothole["image_filename"] = image_filename
+                updated_pothole["area_ratio"] = area_ratio
+
+            return jsonify({
+                "success": True,
+                "duplicate": True,
+                "observation_added": True,
+                "message": f"Observation added to existing pothole ({round(min_dist, 1)}m away). Total observations: {new_count}.",
+                "pothole": updated_pothole
+            })
 
         # ----------------------------------------------------
-        # INSERT POTHOLE
+        # NEW UNIQUE POTHOLE
         # ----------------------------------------------------
 
         cursor.execute(
@@ -7809,7 +7572,7 @@ def add_pothole():
                 %s,
                 %s,
                 %s,
-                %s
+                1
             )
             """,
             (
@@ -7827,17 +7590,14 @@ def add_pothole():
                 depth,
                 street,
                 source,
-                image_url,
-                1
+                image_url
             )
         )
 
-        pothole_database_id = (
-            cursor.lastrowid
-        )
+        pothole_database_id = cursor.lastrowid
 
         # ----------------------------------------------------
-        # INSERT DETECTION
+        # INSERT INITIAL DETECTION / OBSERVATION
         # ----------------------------------------------------
 
         cursor.execute(
@@ -7847,13 +7607,17 @@ def add_pothole():
                 pothole_id,
                 confidence,
                 severity,
-                area_ratio
+                area_ratio,
+                object_type,
+                source
             )
             VALUES
             (
                 %s,
                 %s,
                 %s,
+                %s,
+                'pothole',
                 %s
             )
             """,
@@ -7867,11 +7631,17 @@ def add_pothole():
                 round(
                     area_ratio,
                     6
-                )
+                ),
+                source
             )
         )
 
         connection.commit()
+
+        if image_filename:
+            save_stored_image(image_filename, UPLOAD_DIR / Path(image_filename).name)
+            result_name = f"{Path(image_filename).stem}_result.jpg"
+            save_stored_image(result_name, OUTPUT_DIR / result_name)
 
         # ----------------------------------------------------
         # RETURN CREATED POTHOLE
@@ -7929,34 +7699,31 @@ def add_pothole():
             "success": True,
             "duplicate": False,
             "message":
-                "Pothole added to MySQL database.",
+                "Pothole added to database.",
             "pothole":
                 created_pothole
         })
-
-    except mysql.connector.Error as error:
-        if connection is not None:
-            connection.rollback()
-
-        print(
-            "MYSQL ERROR ADDING POTHOLE:",
-            str(error)
-        )
-
-        return jsonify({
-            "success": False,
-            "message":
-                f"MySQL error: {str(error)}"
-        }), 500
 
     except Exception as error:
         if connection is not None:
             connection.rollback()
 
+        if is_db_error(error):
+            print("DATABASE ERROR ADDING POTHOLE:", str(error))
+            return jsonify({
+                "success": False,
+                "message": f"Database error: {str(error)}"
+            }), 500
+
         print(
             "ERROR ADDING POTHOLE:",
             str(error)
         )
+
+        return jsonify({
+            "success": False,
+            "message": str(error)
+        }), 500
 
         return jsonify({
             "success": False,
@@ -8086,9 +7853,9 @@ def get_single_pothole(
             ) is not None:
                 detection[
                     "created_at"
-                ] = detection[
-                    "created_at"
-                ].isoformat()
+                ] = format_timestamp(
+                    detection["created_at"]
+                )
 
             if detection.get(
                 "confidence"
@@ -8145,6 +7912,18 @@ def get_single_pothole(
     methods=["DELETE"]
 )
 def clear_potholes():
+    if not get_authenticated_user_id():
+        return jsonify({
+            "success": False,
+            "message": "Authentication required."
+        }), 401
+
+    if os.getenv("ALLOW_CLEAR_ALL", "false").lower() != "true":
+        return jsonify({
+            "success": False,
+            "message": "Bulk deletion is disabled in production to protect stored data."
+        }), 403
+
     connection = None
     cursor = None
 
@@ -8384,6 +8163,12 @@ def get_global_potholes():
     methods=["GET"]
 )
 def debug_potholes():
+    if not get_authenticated_user_id():
+        return jsonify({
+            "success": False,
+            "error": "Authentication required."
+        }), 401
+
     try:
         user_potholes = load_potholes()
 
@@ -8398,15 +8183,9 @@ def debug_potholes():
         return jsonify({
             "success": True,
 
-            "mysql": {
-                "host":
-                    MYSQL_HOST,
-
-                "database":
-                    MYSQL_DATABASE,
-
-                "connected":
-                    test_database_connection()
+            "database": {
+                **get_database_info(),
+                "connected": test_database_connection(),
             },
 
             "global_file":
@@ -8454,6 +8233,12 @@ def debug_potholes():
     methods=["GET"]
 )
 def debug_detections():
+    if not get_authenticated_user_id():
+        return jsonify({
+            "success": False,
+            "error": "Authentication required."
+        }), 401
+
     connection = None
     cursor = None
 
@@ -8503,9 +8288,9 @@ def debug_detections():
             ) is not None:
                 detection[
                     "created_at"
-                ] = detection[
-                    "created_at"
-                ].isoformat()
+                ] = format_timestamp(
+                    detection["created_at"]
+                )
 
             if detection.get(
                 "confidence"
@@ -8565,6 +8350,12 @@ def debug_detections():
     methods=["GET"]
 )
 def debug_users():
+    if not get_authenticated_user_id():
+        return jsonify({
+            "success": False,
+            "error": "Authentication required."
+        }), 401
+
     connection = None
     cursor = None
 
@@ -8595,9 +8386,9 @@ def debug_users():
             ) is not None:
                 user[
                     "created_at"
-                ] = user[
-                    "created_at"
-                ].isoformat()
+                ] = format_timestamp(
+                    user["created_at"]
+                )
 
         return jsonify({
             "success": True,
@@ -8624,10 +8415,275 @@ def debug_users():
 
 
 # ============================================================
+# REAL INFRASCAN ANALYTICS ENDPOINT
+# ============================================================
+
+@app.route("/analytics/summary", methods=["GET", "OPTIONS"])
+def get_analytics_summary():
+    if request.method == "OPTIONS":
+        return jsonify({"success": True}), 200
+
+    connection = None
+    cursor = None
+
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        # 1. Total Unique Mapped Potholes (MySQL + Pre-mapped Global Dataset)
+        cursor.execute("SELECT COUNT(*) AS total_potholes FROM potholes")
+        row_p = cursor.fetchone()
+        db_potholes = int(row_p["total_potholes"]) if row_p else 0
+
+        # Load Global / Indian Pothole Dataset (same source as Routes.tsx)
+        raw_global = load_global_potholes()
+        global_potholes = [normalize_pothole(p, "Global Potholes Dataset + YOLOv8") for p in raw_global]
+        global_potholes = [p for p in global_potholes if p is not None]
+
+        total_potholes = db_potholes + len(global_potholes)
+
+        # 2. Total Observations (sum of detections_count from potholes + global detections)
+        cursor.execute("SELECT COALESCE(SUM(COALESCE(detections_count, 1)), 0) AS total_obs FROM potholes")
+        row_obs = cursor.fetchone()
+        db_obs = int(row_obs["total_obs"]) if row_obs and row_obs["total_obs"] else db_potholes
+        global_obs = sum(int(p.get("detections", 1) or 1) for p in global_potholes)
+        total_obs = db_obs + global_obs
+
+        # 3. Severity Distribution (Sums exactly to total_potholes)
+        cursor.execute("""
+            SELECT 
+                CASE 
+                    WHEN LOWER(TRIM(severity)) = 'minor' THEN 'minor'
+                    WHEN LOWER(TRIM(severity)) = 'moderate' THEN 'moderate'
+                    WHEN LOWER(TRIM(severity)) = 'severe' THEN 'severe'
+                    ELSE 'unclassified'
+                END AS sev_cat, 
+                COUNT(*) AS cnt 
+            FROM potholes 
+            GROUP BY sev_cat
+        """)
+        sev_rows = cursor.fetchall() or []
+        severity_distribution = {"minor": 0, "moderate": 0, "severe": 0}
+        for r in sev_rows:
+            s_name = r["sev_cat"]
+            if s_name in severity_distribution:
+                severity_distribution[s_name] += int(r["cnt"])
+            else:
+                severity_distribution["moderate"] += int(r["cnt"])
+
+        for p in global_potholes:
+            s_name = str(p.get("severity", "minor")).lower().strip()
+            if s_name in severity_distribution:
+                severity_distribution[s_name] += 1
+            elif s_name in ("moderate", "medium"):
+                severity_distribution["moderate"] += 1
+            elif s_name in ("severe", "high"):
+                severity_distribution["severe"] += 1
+            else:
+                severity_distribution["minor"] += 1
+
+        severe_potholes = severity_distribution.get("severe", 0)
+
+        # 4. Observation Sources (AI vs User - Sums exactly to total_obs)
+        cursor.execute("""
+            SELECT 
+                CASE 
+                    WHEN UPPER(TRIM(source)) = 'USER' THEN 'USER'
+                    ELSE 'AI'
+                END AS source_type,
+                SUM(COALESCE(detections_count, 1)) AS cnt
+            FROM potholes
+            GROUP BY source_type
+        """)
+        source_rows = cursor.fetchall() or []
+        source_counts = {"AI": 0, "USER": 0}
+        for r in source_rows:
+            source_counts[r["source_type"]] = int(r["cnt"])
+
+        ai_count = source_counts["AI"] + global_obs
+        user_count = source_counts["USER"]
+        total_src = ai_count + user_count
+        ai_pct = round((ai_count / total_src) * 100, 1) if total_src > 0 else 0.0
+        user_pct = round((user_count / total_src) * 100, 1) if total_src > 0 else 0.0
+
+        # 5. Observations Over Time (Grouped by Date)
+        cursor.execute("""
+            SELECT DATE(created_at) AS obs_date, COUNT(*) AS count
+            FROM potholes
+            GROUP BY DATE(created_at)
+            ORDER BY obs_date ASC
+            LIMIT 30
+        """)
+        date_rows = cursor.fetchall() or []
+        timeline_daily = []
+        for r in date_rows:
+            d_str = str(r["obs_date"]) if r["obs_date"] else "Unknown"
+            timeline_daily.append({
+                "date": d_str,
+                "count": int(r["count"])
+            })
+
+        # 6. Detection Confidence Stats
+        cursor.execute("""
+            SELECT 
+                COALESCE(AVG(confidence), 0) AS avg_conf,
+                COALESCE(SUM(CASE WHEN confidence >= 0.80 THEN 1 ELSE 0 END), 0) AS high_conf,
+                COALESCE(SUM(CASE WHEN confidence >= 0.50 AND confidence < 0.80 THEN 1 ELSE 0 END), 0) AS med_conf,
+                COALESCE(SUM(CASE WHEN confidence < 0.50 THEN 1 ELSE 0 END), 0) AS low_conf
+            FROM potholes
+        """)
+        conf_row = cursor.fetchone() or {}
+        avg_confidence = round(float(conf_row.get("avg_conf", 0.0)), 4)
+        high_conf_count = int(conf_row.get("high_conf", 0))
+        med_conf_count = int(conf_row.get("med_conf", 0))
+        low_conf_count = int(conf_row.get("low_conf", 0))
+
+        # 7. Hotspots (Severe or High Observation Potholes)
+        cursor.execute("""
+            SELECT 
+                external_id,
+                latitude,
+                longitude,
+                severity,
+                confidence,
+                detections_count,
+                street,
+                source,
+                created_at
+            FROM potholes
+            ORDER BY 
+                (CASE WHEN LOWER(severity) = 'severe' THEN 3 WHEN LOWER(severity) = 'moderate' THEN 2 ELSE 1 END) DESC,
+                detections_count DESC
+            LIMIT 8
+        """)
+        hotspot_rows = cursor.fetchall() or []
+        hotspots = []
+        for r in hotspot_rows:
+            hotspots.append({
+                "id": r["external_id"],
+                "latitude": float(r["latitude"]),
+                "longitude": float(r["longitude"]),
+                "severity": r["severity"],
+                "confidence": round(float(r["confidence"] or 0.0), 3),
+                "detections_count": int(r["detections_count"] or 1),
+                "street": r.get("street") or "GPS detected location",
+                "source": r.get("source") or "YOLOv8",
+                "created_at": str(r["created_at"]) if r.get("created_at") else None
+            })
+
+        # 8. Road Health Score & Distribution Calculation
+        sev_severe = severity_distribution.get("severe", 0)
+        sev_moderate = severity_distribution.get("moderate", 0)
+        sev_minor = severity_distribution.get("minor", 0)
+        
+        if total_potholes > 0:
+            penalty = (sev_severe * 0.85 + sev_moderate * 0.45 + sev_minor * 0.15) / total_potholes
+            avg_road_health = max(0, min(100, round(100 * (1.0 - penalty))))
+        else:
+            avg_road_health = 100
+
+        road_health_distribution = {
+            "good": sev_minor,
+            "fair": sev_moderate,
+            "poor": sev_severe
+        }
+
+        # 9. Data Confidence / Coverage Assessment
+        if total_obs >= 50:
+            coverage_level = "HIGH"
+            coverage_desc = f"Data confidence is HIGH based on {total_obs} mapped observations. Note: No known potholes in an unmapped area does not guarantee a damage-free road."
+        elif total_obs >= 20:
+            coverage_level = "MEDIUM"
+            coverage_desc = f"Data confidence is MEDIUM based on {total_obs} mapped observations. Coverage is moderate across known segments."
+        elif total_obs > 0:
+            coverage_level = "LOW"
+            coverage_desc = f"Data confidence is LOW based on {total_obs} mapped observations. Limited geographic sampling."
+        else:
+            coverage_level = "INSUFFICIENT DATA"
+            coverage_desc = "Insufficient data available. Mapped observations are required to calculate confidence."
+
+        # 10. Crack Detection Records Check
+        cursor.execute("SELECT COUNT(*) AS count FROM road_damage")
+        row_crack = cursor.fetchone()
+        crack_count = int(row_crack["count"]) if row_crack else 0
+        
+        crack_analytics = {
+            "available": crack_count > 0,
+            "status": "active" if crack_count > 0 else "model_requires_training",
+            "message": (
+                f"Recorded {crack_count} crack observation(s)." if crack_count > 0 else
+                "Crack detection architecture is prepared. A separate model file (road_damage_model.pt) trained on the RDD2022 dataset is required to activate live crack detection."
+            ),
+            "target_classes": [
+                "Longitudinal Crack",
+                "Transverse Crack",
+                "Alligator Crack"
+            ],
+            "crack_count": crack_count
+        }
+
+        return jsonify({
+            "success": True,
+            "summary": {
+                "total_mapped_potholes": total_potholes,
+                "total_observations": total_obs,
+                "severe_potholes": severe_potholes,
+                "average_road_health": avg_road_health
+            },
+            "severity_distribution": severity_distribution,
+            "road_health_distribution": road_health_distribution,
+            "observation_sources": {
+                "ai_detections": ai_count,
+                "user_reports": user_count,
+                "ai_percentage": ai_pct,
+                "user_percentage": user_pct
+            },
+            "observations_over_time": timeline_daily,
+            "detection_confidence": {
+                "average_confidence": avg_confidence,
+                "high_confidence_count": high_conf_count,
+                "medium_confidence_count": med_conf_count,
+                "low_confidence_count": low_conf_count
+            },
+            "hotspots": hotspots,
+            "data_confidence": {
+                "level": coverage_level,
+                "description": coverage_desc,
+                "observation_count": total_obs
+            },
+            "crack_analytics": crack_analytics
+        }), 200
+
+    except Exception as error:
+        print(f"[ANALYTICS ERROR] {error}")
+        return jsonify({
+            "success": False,
+            "error": str(error)
+        }), 500
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None:
+            connection.close()
+
+
+# ============================================================
+# INITIALIZE DATABASE ON APP STARTUP (INCLUDING GUNICORN)
+# ============================================================
+
+try:
+    initialize_database()
+except Exception as _init_err:
+    print("Startup DB initialization warning:", _init_err)
+
+
+# ============================================================
 # START SERVER
 # ============================================================
 
 if __name__ == "__main__":
+    port = int(os.getenv("PORT", "5000"))
+    debug_mode = os.getenv("FLASK_DEBUG", "false").lower() == "true"
 
     print()
     print("=" * 80)
@@ -8638,127 +8694,22 @@ if __name__ == "__main__":
 
     print()
     print(
-        "Server:"
-    )
-    print(
-        "http://127.0.0.1:5000"
+        f"Server: http://0.0.0.0:{port}"
     )
 
     print()
     print(
-        "MySQL database:"
-    )
-    print(
-        f"{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}"
-    )
-
-    print()
-    print(
-        "Initializing database..."
-    )
-
-    initialize_database()
-
-    print()
-    print(
-        "Database connected:",
+        "Database:",
+        get_database_info(),
+        "Connected:",
         test_database_connection()
-    )
-
-    print()
-    print(
-        "Authentication endpoints:"
-    )
-    print(
-        "POST    /signup"
-    )
-    print(
-        "POST    /login"
-    )
-    print(
-        "GET     /me"
-    )
-    print(
-        "POST    /logout"
-    )
-
-    print()
-    print(
-        "INFRASCAN endpoints:"
-    )
-    print(
-        "GET     /"
-    )
-    print(
-        "POST    /detect"
-    )
-    print(
-        "GET     /result/<filename>"
-    )
-    print(
-        "GET     /upload/<filename>"
-    )
-    print(
-        "POST    /add-pothole"
-    )
-    print(
-        "GET     /potholes"
-    )
-    print(
-        "GET     /potholes/<external_id>"
-    )
-    print(
-        "DELETE  /potholes/clear"
-    )
-    print(
-        "GET     /global-potholes"
-    )
-    print(
-        "GET     /debug-potholes"
-    )
-    print(
-        "GET     /debug-detections"
-    )
-    print(
-        "GET     /debug-users"
-    )
-    print(
-        "POST    /suggest-routes"
-    )
-
-    print()
-    print(
-        "Indian pothole dataset:"
-    )
-    print(
-        GLOBAL_POTHOLES_FILE
-    )
-
-    print(
-        "File exists:",
-        GLOBAL_POTHOLES_FILE.exists()
-    )
-
-    print()
-    print(
-        "Routing:"
-    )
-    print(
-        "OSRM + INFRASCAN pothole-aware routing"
-    )
-
-    print()
-    print(
-        "Geocoding:"
-    )
-    print(
-        "Nominatim / OpenStreetMap"
     )
 
     print()
 
     app.run(
         host="0.0.0.0",
-        port=5000,
-        debug=True
+        port=port,
+        debug=debug_mode,
+        use_reloader=False
     )

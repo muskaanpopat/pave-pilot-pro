@@ -762,6 +762,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import { BACKEND_URL, checkBackendHealth } from "@/lib/apiConfig";
 import {
   Scan,
   Mail,
@@ -775,8 +776,6 @@ import {
 
 type Mode = "signin" | "signup";
 
-const BACKEND_URL = import.meta.env.VITE_INFRASCAN_BACKEND_URL || "http://192.168.0.140:5000";
-
 type UserData = {
   id: number;
   name?: string;
@@ -788,6 +787,7 @@ type AuthResponse = {
   success?: boolean;
   message?: string;
   error?: string;
+  token?: string;
   user?: UserData;
 };
 
@@ -877,8 +877,11 @@ export default function Auth() {
         }
       );
     } catch {
+      const healthState = await checkBackendHealth();
       throw new Error(
-        `Cannot connect to backend at ${BACKEND_URL}. Please ensure Flask server is running (python backend/app.py).`
+        healthState.ok
+          ? "The backend is reachable but the signup request failed. Please try again."
+          : healthState.message
       );
     }
 
@@ -969,8 +972,11 @@ export default function Auth() {
         }
       );
     } catch {
+      const healthState = await checkBackendHealth();
       throw new Error(
-        `Cannot connect to backend at ${BACKEND_URL}. Please ensure Flask server is running (python backend/app.py).`
+        healthState.ok
+          ? "The backend is reachable but the sign-in request failed. Please try again."
+          : healthState.message
       );
     }
 
@@ -1007,7 +1013,7 @@ export default function Auth() {
     // ----------------------------------------------------------
 
     if (data.user) {
-      authLogin(data.user);
+      authLogin(data.user, data.token);
     }
 
     // ----------------------------------------------------------

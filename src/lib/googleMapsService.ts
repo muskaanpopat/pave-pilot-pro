@@ -1,4 +1,5 @@
 import { Loader } from "@googlemaps/js-api-loader";
+import { BACKEND_URL } from "@/lib/apiConfig";
 
 export interface PotholeData {
   id: string;
@@ -145,7 +146,7 @@ export function isPotholeNearPath(
 
 export async function fetchInfrascanPotholes(): Promise<PotholeData[]> {
   try {
-    const backendUrl = import.meta.env.VITE_INFRASCAN_BACKEND_URL || "http://192.168.0.140:5000";
+    const backendUrl = BACKEND_URL;
     const res = await fetch(`${backendUrl}/potholes`);
     if (res.ok) {
       const data = await res.json();

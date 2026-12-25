@@ -5,8 +5,7 @@ import {
   useState,
   ReactNode,
 } from "react";
-
-const BACKEND_URL = import.meta.env.VITE_INFRASCAN_BACKEND_URL || "http://192.168.0.140:5000";
+import { BACKEND_URL, TOKEN_STORAGE_KEY, USER_STORAGE_KEY, getAuthHeaders } from "@/lib/apiConfig";
 
 export interface User {
   id: number;
@@ -19,7 +18,7 @@ export interface User {
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (user: User) => void;
+  login: (user: User, token?: string) => void;
   refreshUser: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -53,13 +52,15 @@ export function AuthProvider({
           credentials: "include",
           headers: {
             Accept: "application/json",
+            ...getAuthHeaders(),
           },
         }
       );
 
       if (!response.ok) {
         setUser(null);
-        localStorage.removeItem("infrascan_user");
+        localStorage.removeItem(USER_STORAGE_KEY);
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
         return;
       }
 
@@ -69,12 +70,13 @@ export function AuthProvider({
         setUser(data.user);
 
         localStorage.setItem(
-          "infrascan_user",
+          USER_STORAGE_KEY,
           JSON.stringify(data.user)
         );
       } else {
         setUser(null);
-        localStorage.removeItem("infrascan_user");
+        localStorage.removeItem(USER_STORAGE_KEY);
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
       }
     } catch (error) {
       console.error(
@@ -115,6 +117,7 @@ export function AuthProvider({
             credentials: "include",
             headers: {
               Accept: "application/json",
+              ...getAuthHeaders(),
             },
           }
         );
@@ -125,7 +128,8 @@ export function AuthProvider({
 
         if (!response.ok) {
           setUser(null);
-          localStorage.removeItem("infrascan_user");
+          localStorage.removeItem(USER_STORAGE_KEY);
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
           return;
         }
 
@@ -139,12 +143,13 @@ export function AuthProvider({
           setUser(data.user);
 
           localStorage.setItem(
-            "infrascan_user",
+            USER_STORAGE_KEY,
             JSON.stringify(data.user)
           );
         } else {
           setUser(null);
-          localStorage.removeItem("infrascan_user");
+          localStorage.removeItem(USER_STORAGE_KEY);
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
         }
       } catch (error) {
         console.error(
@@ -183,13 +188,16 @@ export function AuthProvider({
   // LOGIN
   // ============================================================
 
-  const login = (loggedInUser: User) => {
+  const login = (loggedInUser: User, token?: string) => {
     setUser(loggedInUser);
 
     localStorage.setItem(
-      "infrascan_user",
+      USER_STORAGE_KEY,
       JSON.stringify(loggedInUser)
     );
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    }
   };
 
   // ============================================================
@@ -205,6 +213,7 @@ export function AuthProvider({
           credentials: "include",
           headers: {
             Accept: "application/json",
+            ...getAuthHeaders(),
           },
         }
       );
@@ -215,7 +224,8 @@ export function AuthProvider({
       );
     } finally {
       setUser(null);
-      localStorage.removeItem("infrascan_user");
+      localStorage.removeItem(USER_STORAGE_KEY);
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   };
 

@@ -2,6 +2,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { BACKEND_URL } from "@/lib/apiConfig";
 
 import {
   MapContainer,
@@ -693,7 +694,7 @@ export default function PotholeMap({
           );
 
 
-          const backendUrl = import.meta.env.VITE_INFRASCAN_BACKEND_URL || "http://192.168.0.140:5000";
+          const backendUrl = BACKEND_URL;
 
           // ==================================================
           // LOAD USER-MAPPED POTHOLES
@@ -1375,6 +1376,15 @@ export default function PotholeMap({
                       pothole.source || "AI Detected"
                     }
                   </p>
+
+                  {pothole.detections_count && pothole.detections_count > 1 && (
+                    <p>
+                      <strong>
+                        Observations:
+                      </strong>{" "}
+                      {pothole.detections_count}
+                    </p>
+                  )}
 
 
                   {pothole.image_url && (
